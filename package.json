@@ -8,6 +8,9 @@
     "migrate": "node migrate-to-supabase.js"
   },
   "dependencies": {
+    "@capacitor/android": "^8.6.0",
+    "@capacitor/cli": "^8.6.0",
+    "@capacitor/core": "^8.6.0",
     "express": "^4.22.2",
     "multer": "^1.4.5-lts.1",
     "pg": "^8.23.0"
