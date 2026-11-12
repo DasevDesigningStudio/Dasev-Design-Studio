@@ -4734,8 +4734,16 @@
   document.addEventListener("mousedown", (e) => {
     if (open && !open.pop.contains(e.target) && !open.btn.contains(e.target)) closeList();
   }, true);
-  window.addEventListener("scroll", (e) => { if (open && !open.pop.contains(e.target)) closeList(); }, true);
-  window.addEventListener("resize", closeList);
+  window.addEventListener("scroll", (e) => {
+  if (!open) return;
+
+  const modal = open.btn.closest(".modal");
+  const scrollingInsideModal = modal && modal.contains(e.target);
+
+  if (!open.pop.contains(e.target) && !scrollingInsideModal) {
+    closeList();
+  }
+}, true);
 
   const scan = (root) => {
     if (root.matches && root.matches("select")) enhance(root);
