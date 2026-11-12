@@ -5353,7 +5353,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     document.body.appendChild(pop);
     btn.classList.add("open");
     btn.setAttribute("aria-expanded", "true");
-    open = { sel, btn, pop, items, hl: -1 };
+    open = { sel, btn, pop, items, hl: -1, search };
 
     // position (fixed, flips upward when there is no room below)
     const r = btn.getBoundingClientRect();
@@ -5369,7 +5369,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
 
     const cur = items.findIndex((it) => it.index === sel.selectedIndex);
     highlight(cur, true);
-    if (search) search.focus();
+    if (search && !window.matchMedia("(pointer: coarse)").matches) search.focus();
   }
 
   function enhance(sel) {
@@ -5444,8 +5444,8 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   document.addEventListener("mousedown", (e) => {
     if (open && !open.pop.contains(e.target) && !open.btn.contains(e.target)) closeList();
   }, true);
-  window.addEventListener("scroll", (e) => { if (open && !open.pop.contains(e.target)) closeList(); }, true);
-  window.addEventListener("resize", closeList);
+  window.addEventListener("scroll", (e) => { if (open && !open.pop.contains(e.target) && document.activeElement !== open.search) closeList(); }, true);
+  let csLastW = window.innerWidth; window.addEventListener("resize", () => { if (window.innerWidth !== csLastW) { csLastW = window.innerWidth; closeList(); } });
 
   const scan = (root) => {
     if (root.matches && root.matches("select")) enhance(root);
