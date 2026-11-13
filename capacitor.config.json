@@ -4,6 +4,6 @@
   "webDir": "www",
   "server": {
     "url": "https://payflow-o49g.onrender.com",
-    "cleartext": true
+    "cleartext": false
   }
 }

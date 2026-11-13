@@ -30,15 +30,52 @@ const scryptAsync = promisify(crypto.scrypt);
 app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: false }));
 
+/* ---------- Security hardening (headers, CSRF, no-store) ---------------- */
+app.disable("x-powered-by");
+const CSP_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' https://cdnjs.cloudflare.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com",
+  "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com",
+  "img-src 'self' data: blob: https:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'"
+].join("; ");
+app.use((req, res, next) => {
+  res.setHeader("Content-Security-Policy", CSP_POLICY);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  if (req.secure) res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
+  // Private data should never be cached by the browser / shared devices.
+  if (req.path.startsWith("/api") || /^\/(login|setup|logout|change-password|activity)/.test(req.path)) {
+    res.setHeader("Cache-Control", "no-store");
+  }
+  next();
+});
+// CSRF guard: a state-changing request must come from our own origin.
+app.use((req, res, next) => {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+  const origin = req.headers.origin;
+  if (origin === undefined) return next(); // non-browser client; SameSite cookie still protects
+  let ok = false;
+  try { ok = new URL(origin).host === req.get("host"); } catch (_) { ok = false; }
+  if (!ok) return res.status(403).json({ error: "Blocked: cross-site request." });
+  next();
+});
+
+
 const APP_PASSWORD = process.env.APP_PASSWORD || "";
 // SESSION_SECRET Render ma alag set karvu best che. Na hoy to fallback vaparay che.
-const SESSION_SECRET =
-  process.env.SESSION_SECRET ||
-  APP_PASSWORD ||
-  crypto.createHash("sha256").update("aos:" + (process.env.DATABASE_URL || "dev")).digest("hex");
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex"); // random per boot if not set (set it in Render!)
 const COOKIE_NAME = "aos_session";
 const SESSION_DAYS = 30;
-const MIN_PASSWORD = 8;
+const MIN_PASSWORD = 10;
 
 if (!process.env.SESSION_SECRET) {
   console.warn("SESSION_SECRET set nathi — Render Environment ma ek lambo random SESSION_SECRET umero.");
@@ -383,7 +420,7 @@ app.post("/setup", async (req, res) => {
   } catch (err) {
     try { if (c) await c.query("ROLLBACK"); } catch (_) {}
     console.error("Setup error:", err);
-    res.status(500).send(setupPage("Server error: " + err.message, keep));
+    res.status(500).send(setupPage("Server error. Pharithi try karo.", keep));
   } finally {
     if (c) c.release();
   }
@@ -1613,7 +1650,7 @@ function leadsToCsv(leads) {
 /* File upload (for restore)                                              */
 /* ---------------------------------------------------------------------- */
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
 
 /* ---------------------------------------------------------------------- */
 /* Home page                                                              */
@@ -1624,11 +1661,7 @@ app.get("/", async (req, res) => {
 });
 
 app.get("/healthz", (req, res) => {
-  res.status(dbReady ? 200 : 503).json({
-    ok: dbReady,
-    db: dbReady ? "connected" : "unreachable",
-    error: dbReady ? null : dbLastError
-  });
+  res.status(dbReady ? 200 : 503).json({ ok: dbReady });
 });
 
 // Gate every /api/* call on the database actually being connected, so a
@@ -1644,6 +1677,20 @@ app.use("/api", (req, res, next) => {
 /* ---------------------------------------------------------------------- */
 /* API guard: role check (server par) -> row lock -> activity log         */
 /* ---------------------------------------------------------------------- */
+
+// Never send internal / database error text to the browser (log it instead).
+app.use("/api", (req, res, next) => {
+  const orig = res.json.bind(res);
+  res.json = (body) => {
+    if (res.statusCode >= 500 && body && typeof body.error === "string" &&
+        !/^(Database is not connected|Bijo user|Pehla navo)/.test(body.error)) {
+      console.error("API " + res.statusCode + " " + req.method + " " + req.path + ": " + body.error);
+      body = { ...body, error: "Server error. Pharithi try karo." };
+    }
+    return orig(body);
+  };
+  next();
+});
 
 app.get("/api/me", (req, res) => {
   const u = req.user;
