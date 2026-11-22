@@ -263,36 +263,91 @@ const esc = (s) =>
 
 function authPage({ title, subtitle, fields, button, action, message, footer }) {
   const inputs = fields
-    .map((f) => `<input type="${f.type || "text"}" name="${f.name}" placeholder="${esc(f.placeholder)}" autocomplete="${f.auto || "off"}" ${f.value ? `value="${esc(f.value)}"` : ""} ${f.autofocus ? "autofocus" : ""} required>`)
+    .map((f) => `<label class="lbl" for="f-${esc(f.name)}">${esc(f.label || f.placeholder || f.name)}</label>
+  <input id="f-${esc(f.name)}" type="${f.type || "text"}" name="${f.name}" placeholder="${esc(f.hint || "")}" autocomplete="${f.auto || "off"}" ${f.value ? `value="${esc(f.value)}"` : ""} ${f.autofocus ? "autofocus" : ""} required>`)
     .join("\n  ");
+  const icon = (d) => `<span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg></span>`;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title>
+<title>${esc(title)} · AgencyOS</title>
 <style>
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;font-family:system-ui,sans-serif}
-  form{background:#fff;padding:32px;border-radius:14px;width:min(360px,90vw);box-shadow:0 10px 40px rgba(0,0,0,.35)}
-  h1{margin:0 0 6px;font-size:22px;color:#0f172a} p{margin:0 0 18px;color:#64748b;font-size:14px}
-  input{width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px;margin-bottom:12px}
-  button{width:100%;padding:12px;border:0;border-radius:8px;background:#0d9488;color:#fff;font-size:16px;font-weight:600;cursor:pointer}
-  .err{color:#dc2626;font-size:14px;margin-bottom:12px}
-  .foot{margin-top:14px;text-align:center;font-size:13px}.foot a{color:#0d9488}
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{min-height:100vh;font-family:Inter,"Segoe UI",system-ui,-apple-system,sans-serif;color:#142524;background:#f4f7f8}
+  .wrap{display:flex;min-height:100vh}
+  .brand{
+    flex:1 1 50%;display:flex;flex-direction:column;justify-content:space-between;padding:48px;color:#fff;
+    background:
+      radial-gradient(640px 520px at 92% 100%, rgba(53,194,179,.35), transparent 60%),
+      linear-gradient(160deg,#06201f 0%,#0d3f3c 48%,#12756c 100%)
+  }
+  .logo{display:flex;align-items:center;gap:12px}
+  .tile{width:50px;height:50px;border-radius:13px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:20px}
+  .name{font-weight:700;font-size:19px;letter-spacing:-.01em}
+  .hero{max-width:480px}
+  .hero h2{margin:0 0 18px;font-size:clamp(34px,4vw,52px);line-height:1.08;font-weight:800;letter-spacing:-.02em}
+  .hero h2 em{font-style:normal;color:#35c2b3}
+  .hero p{margin:0 0 26px;font-size:17px;line-height:1.55;color:rgba(255,255,255,.82)}
+  .hero ul{list-style:none;margin:0;padding:0}
+  .hero li{display:flex;align-items:center;gap:13px;margin-bottom:13px;font-size:15.5px;font-weight:500}
+  .ic{width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.26);display:inline-flex;align-items:center;justify-content:center;flex:none}
+  .ic svg{width:17px;height:17px;stroke:#fff;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .copy{font-size:12.5px;color:rgba(255,255,255,.65)}
+  .panel{flex:1 1 50%;display:flex;align-items:center;justify-content:center;padding:32px}
+  form{width:100%;max-width:420px}
+  .mlogo{display:none}
+  h1{margin:0 0 8px;font-size:32px;font-weight:800;letter-spacing:-.02em}
+  .sub{margin:0 0 28px;color:#6c8280;font-size:14.5px;line-height:1.5}
+  .lbl{display:block;margin:0 0 7px;font-size:13.5px;font-weight:600}
+  input{width:100%;height:48px;padding:0 15px;margin:0 0 18px;border:1.5px solid #e7edef;border-radius:11px;background:#fbfdfd;font-size:15px;color:#142524;outline:none;transition:border-color .15s,box-shadow .15s,background .15s;font-family:inherit}
+  input:focus{border-color:#12756c;background:#fff;box-shadow:0 0 0 3px #e3f6f3}
+  button{width:100%;height:48px;border:0;border-radius:11px;background:#12756c;color:#fff;font-size:15.5px;font-weight:700;cursor:pointer;margin-top:4px}
+  button:hover{background:#0f524d}
+  .err{background:#fbe8e9;border:1px solid #f4c6c8;color:#c5333a;border-radius:11px;padding:12px 14px;font-size:14px;margin-bottom:20px;line-height:1.4}
+  .foot{margin-top:22px;text-align:center;font-size:13px;color:#6c8280}.foot a{color:#12756c;font-weight:600;text-decoration:none}.foot a:hover{text-decoration:underline}
+  @media(max-width:900px){
+    .brand{display:none}.panel{padding:24px}
+    .mlogo{display:flex;align-items:center;gap:12px;margin-bottom:26px}
+    .mlogo .tile{background:#12756c;color:#fff;border-color:#12756c}
+    h1{font-size:28px}
+  }
 </style></head><body>
-<form method="POST" action="${action}">
-  <h1>${esc(title)}</h1><p>${esc(subtitle)}</p>
-  ${message ? `<div class="err">${esc(message)}</div>` : ""}
-  ${inputs}
-  <button type="submit">${esc(button)}</button>
-  ${footer ? `<div class="foot">${footer}</div>` : ""}
-</form></body></html>`;
+<div class="wrap">
+  <aside class="brand">
+    <div class="logo"><span class="tile">A</span><span class="name">AgencyOS</span></div>
+    <div class="hero">
+      <h2>Run your agency,<br><em>beautifully.</em></h2>
+      <p>Payments, clients, leads, content and your whole team — all in one place, built for how agencies actually work.</p>
+      <ul>
+        <li>${icon("M12 3l7 3v5c0 5-3.5 8-7 10-3.5-2-7-5-7-10V6z")}Role-based access, no surprises</li>
+        <li>${icon("M13 2L4 14h6l-1 8 9-12h-6z")}Payments and dues at a glance</li>
+        <li>${icon("M4 5h16v11H9l-5 4z")}WhatsApp bulk reminders, built in</li>
+      </ul>
+    </div>
+    <div class="copy">© ${new Date().getFullYear()} AgencyOS</div>
+  </aside>
+  <main class="panel">
+    <form method="POST" action="${action}">
+      <div class="mlogo"><span class="tile">A</span><span class="name">AgencyOS</span></div>
+      <h1>${esc(title)}</h1><p class="sub">${esc(subtitle)}</p>
+      ${message ? `<div class="err">${esc(message)}</div>` : ""}
+      ${inputs}
+      <button type="submit">${esc(button)}</button>
+      ${footer ? `<div class="foot">${footer}</div>` : ""}
+    </form>
+  </main>
+</div>
+</body></html>`;
 }
 
 const loginPage = (message) =>
   authPage({
-    title: "Agency OS", subtitle: "Tamaro email ane password nakho", action: "/login", button: "Login", message,
+    title: "Sign in", subtitle: "Welcome back. Enter your email and password to continue.", action: "/login", button: "Sign in →", message,
+    footer: "Trouble signing in? Contact your administrator.",
     fields: [
-      { name: "email", type: "email", placeholder: "Email", auto: "username", autofocus: true },
-      { name: "password", type: "password", placeholder: "Password", auto: "current-password" }
+      { name: "email", type: "email", label: "Email address", auto: "username", autofocus: true },
+      { name: "password", type: "password", label: "Password", auto: "current-password" }
     ]
   });
 

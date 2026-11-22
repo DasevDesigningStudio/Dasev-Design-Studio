@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
 <!-- Styles -->
-<link rel="stylesheet" href="style.css?v=9" />
+<link rel="stylesheet" href="style.css?v=12" />
 </head>
 <body>
 
@@ -42,6 +42,7 @@
 
     <div class="nav-group-label">Clients</div>
     <a href="#clients" class="nav-item" data-view="clients"><i class="fa-solid fa-address-book"></i><span>Clients</span></a>
+    <a href="#whatsapp" class="nav-item" data-view="whatsapp"><i class="fa-brands fa-whatsapp"></i><span>WhatsApp Bulk</span></a>
     <span class="nav-item nav-soon" title="Aavnari"><i class="fa-solid fa-chart-column"></i><span>Client Analytics</span><em>Soon</em></span>
 
     <div class="nav-group-label">Work</div>
@@ -391,6 +392,95 @@
       </div>
 
       <div class="client-grid" id="clientGrid"></div>
+    </section>
+
+    <!-- ======================= WHATSAPP BULK ======================= -->
+    <section class="view" id="view-whatsapp">
+      <div class="view-header">
+        <div>
+          <h1>WhatsApp Bulk</h1>
+          <p class="view-subtitle">Clients select karo, message chuno, ane ek-ek tap ma WhatsApp khole. Message tamara potana WhatsApp thi j jay che.</p>
+        </div>
+        <button class="btn btn-success" id="waStartBtn" disabled><i class="fa-brands fa-whatsapp"></i> <span id="waStartLabel">Send (0)</span></button>
+      </div>
+
+      <div class="wa-layout">
+        <div class="card wa-compose">
+          <div class="card-head"><h3>Message</h3></div>
+          <label class="wa-label" for="waTemplateSelect">Template</label>
+          <select id="waTemplateSelect"></select>
+          <label class="wa-label" for="waText">Message text</label>
+          <textarea id="waText" rows="7" maxlength="1000"></textarea>
+          <div class="wa-vars" id="waVars">
+            <button type="button" data-v="naam">{naam}</button>
+            <button type="button" data-v="business">{business}</button>
+            <button type="button" data-v="amount">{amount}</button>
+            <button type="button" data-v="due date">{due date}</button>
+            <button type="button" data-v="company">{company}</button>
+          </div>
+          <div class="wa-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="waSaveTpl"><i class="fa-regular fa-floppy-disk"></i> Save</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="waDelTpl"><i class="fa-regular fa-trash-can"></i> Delete</button>
+          </div>
+          <div class="wa-newrow">
+            <input type="text" id="waNewName" maxlength="60" placeholder="Navo template naam" />
+            <button type="button" class="btn btn-outline btn-sm" id="waNewTpl">Save as new</button>
+          </div>
+          <div class="wa-preview">
+            <h4>Preview <span id="waPreviewFor"></span></h4>
+            <div class="wa-preview-text" id="waPreview"></div>
+          </div>
+        </div>
+
+        <div class="card wa-clients">
+          <div class="toolbar">
+            <div class="toolbar-search">
+              <i class="fa-solid fa-magnifying-glass"></i>
+              <input type="text" id="waSearch" placeholder="Search client / mobile…" />
+            </div>
+            <div class="chip-filters" id="waFilters">
+              <button type="button" class="chip active" data-f="pending">Pending <em>0</em></button>
+              <button type="button" class="chip" data-f="overdue">Overdue <em>0</em></button>
+              <button type="button" class="chip" data-f="all">Badha <em>0</em></button>
+              <button type="button" class="chip" data-f="paid">Paid up <em>0</em></button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table wa-table">
+              <thead>
+                <tr>
+                  <th><input type="checkbox" id="waSelectAll" aria-label="Select all" /></th>
+                  <th>Client</th>
+                  <th>Mobile</th>
+                  <th>Pending</th>
+                  <th>Due</th>
+                  <th>Last sent</th>
+                </tr>
+              </thead>
+              <tbody id="waRows"></tbody>
+            </table>
+          </div>
+          <p class="wa-hint">Jene aaje aa j message pehla mokalyo che e auto-select nahi thay. Number vagar na clients select nathi thata.</p>
+        </div>
+      </div>
+
+      <div class="modal-overlay" id="waQueueOverlay" hidden>
+        <div class="modal wa-queue">
+          <div class="modal-head">
+            <h2>WhatsApp mokalo</h2>
+            <button type="button" class="icon-btn" id="waQueueClose" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+          </div>
+          <div class="modal-body">
+            <div class="wa-queue-progress"><div class="wa-queue-bar"><span id="waQueueBar"></span></div><small id="waQueueCount"></small></div>
+            <div class="wa-queue-client"><strong id="waQueueName"></strong><span id="waQueueMobile"></span></div>
+            <div class="wa-queue-msg" id="waQueueMsg"></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" id="waQueueSkip">Skip</button>
+            <a class="btn btn-success" id="waQueueOpen" href="#" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-whatsapp"></i> Open WhatsApp</a>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- ======================= LEADS ======================= -->
@@ -1023,7 +1113,7 @@
       <div class="view-header">
         <div>
           <h1>Backup &amp; Restore</h1>
-          <p class="view-subtitle">Keep your agency data safe. Backups are full copies of data.json.</p>
+          <p class="view-subtitle">Keep your agency data safe. Roj ek backup automatic save thay che.</p>
         </div>
       </div>
 
@@ -1040,6 +1130,22 @@
           <p>Upload a previously downloaded backup file to restore your data.</p>
           <input type="file" id="restoreFileInput" accept="application/json" hidden />
           <button class="btn btn-outline" id="restoreBtn">Upload &amp; Restore</button>
+        </div>
+      </div>
+
+      <div class="card table-card" id="autoBackupCard" style="margin-top:18px">
+        <div class="card-head">
+          <div>
+            <h3>Auto backups</h3>
+            <p class="view-subtitle" id="backupMeta"></p>
+          </div>
+          <button class="btn btn-primary btn-sm" id="backupNowBtn"><i class="fa-solid fa-rotate"></i> Backup now</button>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>Date</th><th>Type</th><th>Size</th><th></th></tr></thead>
+            <tbody id="backupRows"></tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -2054,6 +2160,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js"></script>
-<script src="script.js?v=10"></script>
+<script src="script.js?v=11"></script>
 </body>
 </html>

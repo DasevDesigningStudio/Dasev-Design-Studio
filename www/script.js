@@ -140,6 +140,10 @@
     getDesigns: () => api("/api/designs"), createDesign:(d)=>api("/api/designs",{method:"POST",body:JSON.stringify(d)}), updateDesign:(id,d)=>api(`/api/designs/${id}`,{method:"PUT",body:JSON.stringify(d)}), deleteDesign:(id)=>api(`/api/designs/${id}`,{method:"DELETE"}),
     getSocialPosts:()=>api("/api/social-media/posts"), createSocialPost:(d)=>api("/api/social-media/posts",{method:"POST",body:JSON.stringify(d)}), updateSocialPost:(id,d)=>api(`/api/social-media/posts/${id}`,{method:"PUT",body:JSON.stringify(d)}), deleteSocialPost:(id)=>api(`/api/social-media/posts/${id}`,{method:"DELETE"}), getCycles:()=>api("/api/monthly-cycles"), createCycle:(d)=>api("/api/monthly-cycles",{method:"POST",body:JSON.stringify(d)}), updateCycle:(id,d)=>api(`/api/monthly-cycles/${id}`,{method:"PUT",body:JSON.stringify(d)}), getSMPackages:(month)=>api(`/api/social-management/packages?month=${encodeURIComponent(month||"")}`), getSMDashboard:(id,month)=>api(`/api/social-management/packages/${id}/dashboard?month=${encodeURIComponent(month||"")}`), createSMCycle:(id,d)=>api(`/api/social-management/packages/${id}/cycles`,{method:"POST",body:JSON.stringify(d)}), updateSMCycle:(id,d)=>api(`/api/social-management/cycles/${id}`,{method:"PUT",body:JSON.stringify(d)}), addSMContent:(id,d)=>api(`/api/social-management/cycles/${id}/content`,{method:"POST",body:JSON.stringify(d)}), updateSMContent:(id,d)=>api(`/api/social-management/content/${id}`,{method:"PUT",body:JSON.stringify(d)}), deleteSMContent:(id)=>api(`/api/social-management/content/${id}`,{method:"DELETE"}), addSMAd:(id,d)=>api(`/api/social-management/cycles/${id}/ads`,{method:"POST",body:JSON.stringify(d)}), updateSMAd:(id,d)=>api(`/api/social-management/ads/${id}`,{method:"PUT",body:JSON.stringify(d)}), deleteSMAd:(id)=>api(`/api/social-management/ads/${id}`,{method:"DELETE"}), updateSMPerformance:(id,d)=>api(`/api/social-management/cycles/${id}/performance`,{method:"PUT",body:JSON.stringify(d)}),
     getFestivalOrders:()=>api("/api/festival-orders"), createFestivalOrder:(d)=>api("/api/festival-orders",{method:"POST",body:JSON.stringify(d)}), updateFestivalOrder:(id,d)=>api(`/api/festival-orders/${id}`,{method:"PUT",body:JSON.stringify(d)}), deleteFestivalOrder:(id)=>api(`/api/festival-orders/${id}`,{method:"DELETE"}),
+    setFestivalStage:(id,stage,reason)=>api(`/api/festival-orders/${id}/stage`,{method:"PATCH",body:JSON.stringify({stage,reason})}),
+    addFestivalPayment:(id,d)=>api(`/api/festival-orders/${id}/payment`,{method:"POST",body:JSON.stringify(d)}),
+    removeFestivalPayment:(id,entryId)=>api(`/api/festival-orders/${id}/payment/${entryId}`,{method:"DELETE"}),
+    addFestivalPosts:(id,count)=>api(`/api/festival-orders/${id}/posts`,{method:"POST",body:JSON.stringify({count})}),
     getPackage: (id) => api(`/api/packages/${id}`),
     createPackage: (data) => api("/api/packages", { method: "POST", body: JSON.stringify(data) }),
     updatePackage: (id, data) => api(`/api/packages/${id}`, { method: "PUT", body: JSON.stringify(data) }),
@@ -150,6 +154,12 @@
     updatePackageWork: (id, workId, data) => api(`/api/packages/${id}/works/${workId}`, { method: "PUT", body: JSON.stringify(data) }),
     deletePackageWork: (id, workId) => api(`/api/packages/${id}/works/${workId}`, { method: "DELETE" }),
     getPackageActivity: (id) => api(`/api/packages/${id}/activity`),
+    addPackageAd: (id, data) => api(`/api/packages/${id}/ads`, { method: "POST", body: JSON.stringify(data) }),
+    updatePackageAd: (id, aid, data) => api(`/api/packages/${id}/ads/${aid}`, { method: "PUT", body: JSON.stringify(data) }),
+    deletePackageAd: (id, aid) => api(`/api/packages/${id}/ads/${aid}`, { method: "DELETE" }),
+    addPackageUpload: (id, data) => api(`/api/packages/${id}/uploads`, { method: "POST", body: JSON.stringify(data) }),
+    updatePackageUpload: (id, uid, data) => api(`/api/packages/${id}/uploads/${uid}`, { method: "PUT", body: JSON.stringify(data) }),
+    deletePackageUpload: (id, uid) => api(`/api/packages/${id}/uploads/${uid}`, { method: "DELETE" }),
 
     getPlatformOptions: () => api("/api/platform-options"),
     getContentProduction: (params = {}) => { const q = new URLSearchParams(); Object.entries(params).forEach(([k,v]) => { if (v && v !== "all") q.set(k, v); }); return api(`/api/production${q.toString() ? `?${q.toString()}` : ""}`); },
@@ -343,9 +353,12 @@
     if (view === "export") { populateInvoiceSelect(); populatePdfMonthSelect(); }
     if (view === "settings") { renderSettingsForm(); renderTeamCard(); }
     if (view === "packages") renderPackagesView(arg);
+    if (view === "management") renderManagementView(arg);
     if (view === "calendar") renderCalendarView();
     if (view === "work") renderWorkView(arg);
     if (view === "content-production") renderContentProductionView();
+    if (view === "whatsapp") renderWhatsAppView();
+    if (view === "backup") renderBackupList();
 
     closeSidebarMobile();
   }
@@ -724,7 +737,8 @@
     months.add(currentMonthKey());
     const sorted = Array.from(months).sort((a, b) => b.localeCompare(a));
     const options = ["all", ...sorted];
-    sel.innerHTML = options.map((key) => `<option value="${key}">${monthLabel(key)}</option>`).join("");
+    const html = options.map((key) => `<option value="${key}">${monthLabel(key)}</option>`).join("");
+if (sel.innerHTML !== html) sel.innerHTML = html;
     sel.value = state.dashboardMonth;
     sel.classList.toggle("is-current", state.dashboardMonth === currentMonthKey());
   }
@@ -1265,7 +1279,9 @@
     $("#addPaymentBtn").addEventListener("click", () => openPaymentModal());
     $("#closePaymentModal").addEventListener("click", closePaymentModal);
     $("#cancelPaymentBtn").addEventListener("click", closePaymentModal);
-    $("#paymentModalOverlay").addEventListener("click", (e) => {
+  $("#paymentModalOverlay .modal").addEventListener("click", (e) => {
+  e.stopPropagation();
+});  $("#paymentModalOverlay").addEventListener("click", (e) => {
       if (e.target.id === "paymentModalOverlay") closePaymentModal();
     });
 
@@ -1993,11 +2009,17 @@
       const id = $("#leadId").value;
       try {
         if (id) {
-          await Api.updateLead(id, data);
-          showToast("Lead updated", "success");
+          const saved = await Api.updateLead(id, data);
+          if (saved && saved.createdPayment) {
+            state.payments = await Api.getPayments();
+            showToast(`Lead converted — ₹${Number(saved.createdPayment.totalAmount || 0).toLocaleString("en-IN")} pending payment ma add thayu`, "success");
+          } else showToast("Lead updated", "success");
         } else {
-          await Api.createLead(data);
-          showToast("Lead added", "success");
+          const created = await Api.createLead(data);
+          if (created && created.createdPayment) {
+            state.payments = await Api.getPayments();
+            showToast("Lead added — pending payment ma add thayu", "success");
+          } else showToast("Lead added", "success");
         }
         closeLeadModal();
         await refreshLeadsData();
@@ -3403,8 +3425,10 @@
     state.editingPackageId = pkg ? pkg.id : null;
     $("#managementPackageModalTitle").textContent = pkg ? "Edit Management Package" : "Add Management Package";
     $("#mgPackageId").value = pkg ? pkg.id : "";
-    $("#mgClientName").value = state.currentClient.clientName;
-    $("#mgClientMobile").value = state.currentClient.mobile || "";
+    const socialContext = state.workTab === "social";
+    const currentClient = state.currentClient || {};
+    $("#mgClientName").value = pkg ? (pkg.clientName || "") : (currentClient.clientName || "");
+    $("#mgClientMobile").value = pkg ? (pkg.clientMobile || "") : (currentClient.mobile || "");
     $("#mgName").value = pkg ? pkg.name : "";
     $("#mgStartDate").value = pkg ? pkg.startDate : new Date().toISOString().slice(0, 10);
     $("#mgEndDate").value = pkg ? pkg.endDate : "";
@@ -3503,9 +3527,16 @@
           showToast("Package added", "success");
         }
         closeManagementPackageModal();
-        await refreshClientTabData();
-        await refreshClientsGridIfVisible();
         state.payments = await Api.getPayments();
+        if (socialContext || state.workTab === "social") {
+          state.socialPackageId = null;
+          state.socialDashboard = null;
+          await renderSocialManagement();
+        } else {
+          await refreshClientTabData();
+          await refreshClientsGridIfVisible();
+        }
+        await refreshManagementIfVisible();
       } catch (err) {
         showToast("Failed to save package: " + err.message, "error");
       }
@@ -4261,8 +4292,8 @@
     const box=$("#workList"); if(!box)return;
     const list=state.socialPackages||[]; const active=list.filter(x=>x.status==="Active").length; const reels=list.reduce((n,x)=>n+(x.stats?.reels?.published||0),0),posts=list.reduce((n,x)=>n+(x.stats?.posts?.published||0),0),stories=list.reduce((n,x)=>n+(x.stats?.stories?.published||0),0),boosts=list.reduce((n,x)=>n+(x.stats?.boosted||0),0),spend=list.reduce((n,x)=>n+(x.stats?.adSpend||0),0);
     $("#workSummary").innerHTML=`<div class="work-summary-card smc"><div class="lbl">Active Clients</div><div class="num">${active}</div><div class="work-sub">${list.length} management packages</div></div><div class="work-summary-card smc"><div class="lbl">Total Reels</div><div class="num">${reels}</div><div class="work-sub">Published this month</div></div><div class="work-summary-card smc"><div class="lbl">Total Posts</div><div class="num">${posts}</div><div class="work-sub">Published this month</div></div><div class="work-summary-card smc"><div class="lbl">Total Stories</div><div class="num">${stories}</div><div class="work-sub">Published this month</div></div><div class="work-summary-card smc"><div class="lbl">Boosts & Ad Spend</div><div class="num">${boosts}</div><div class="work-sub">${smFmt(spend)} spent</div></div>`;
-    $("#workStageFilter").innerHTML=`<option value="all">All Status</option><option value="Active">Active</option><option value="Paused">Paused</option>`;
-    $("#workSearch").placeholder="Search client, package, content...";
+    if ($("#workStageFilter")) $("#workStageFilter").innerHTML=`<option value="all">All Status</option><option value="Active">Active</option><option value="Paused">Paused</option>`;
+    if ($("#workSearch")) $("#workSearch").placeholder="Search client, package, content...";
     box.innerHTML=`<div class="sm-package-toolbar"><div><h2>Clients & Packages</h2><p>Select a management package to open complete monthly tracking.</p></div><div class="sm-month"><label>Month</label><input id="smMonthPicker" type="month" value="${state.socialMonth}"></div></div><div class="sm-empty-workspace"><div class="sm-list-only">${smPackageSidebar(list)}</div><div class="sm-no-selection"><div class="sm-no-selection-icon"><i class="fa-solid fa-share-nodes"></i></div><h2>Select a Client Package</h2><p>Choose a management package from the left to track reels, posts, stories, shoots, ads and performance.</p></div></div>`;
     $("#smMonthPicker")?.addEventListener("change",async e=>{state.socialMonth=e.target.value;state.socialPackageId=null;state.socialDashboard=null;await renderSocialManagement();});
     bindSocialPackageList();
@@ -4301,9 +4332,10 @@
     $$(".work-tab").forEach(b=>b.classList.toggle("active", b.dataset.worktab===state.workTab));
     const view=$("#view-work"); view?.classList.toggle("social-mode", state.workTab==="social");
     if(state.workTab!=="social"){ const head=view?.querySelector(".page-head"); if(head){head.querySelector("h1").textContent="Work";head.querySelector("p").textContent="Content Production · Social Media · Shoots · Designs · Festival Orders";} $("#workTabs")?.classList.remove("social-hidden"); const addBtn=$("#workAddBtn"); if(addBtn) addBtn.innerHTML='<i class="fa-solid fa-plus"></i> Add Work'; }
+    festPrepareToolbar();
     try { if(state.workTab==="social"){ await renderSocialManagement(); return; } state.workSummary = await Api.getWorkSummary(); renderWorkSummary(); await loadWorkRows(); } catch(e){ showToast("Work load na thayu: "+e.message,"error"); }
   }
-  function renderWorkSummary(){ const s=state.workSummary||{}; const cards=[
+  function renderWorkSummary(){ if(state.workTab==="festival") return; const s=state.workSummary||{}; const cards=[
     ["Content Production",s.production?.active||0,`${s.production?.completed||0} completed`],["Shoots",s.shoots?.planned||0,`${s.shoots?.completed||0} completed`],["Social Media",s.social?.pending||0,`${s.social?.published||0} published`],["Festival Orders",s.festival?.pending||0,`${s.festival?.completed||0} completed`]
   ]; $("#workSummary").innerHTML=cards.map(x=>`<div class="work-summary-card"><div class="lbl">${escW(x[0])}</div><div class="num">${x[1]}</div><div class="work-sub">${escW(x[2])}</div></div>`).join(""); }
   async function loadWorkRows(){
@@ -4318,6 +4350,7 @@
   function workBtn(action,id,label,icon="fa-pen"){ return `<button class="btn btn-ghost btn-sm" data-work-action="${action}" data-id="${escW(id)}"><i class="fa-solid ${icon}"></i>${label}</button>`; }
   function renderWorkRows(){
     const rows=state.workRows||[], box=$("#workList"); if(!box)return;
+    if(state.workTab==="festival"){ renderFestivalBoard(rows); return; }
     if(!rows.length){box.innerHTML='<div class="work-empty"><i class="fa-regular fa-folder-open"></i><br>No work records found.</div>';return;}
     if(state.workTab==="production") box.innerHTML=`<div style="overflow:auto"><table class="work-table"><thead><tr><th>Content</th><th>Client</th><th>Stage</th><th>Editor</th><th>Due</th><th>Priority</th><th>Actions</th></tr></thead><tbody>${rows.map(x=>`<tr><td><div class="work-title">${escW(x.contentTitle)}</div><div class="work-sub">${escW(x.type)} · ${escW(x.platform)}</div></td><td>${escW(x.clientName)}<div class="work-sub">${escW(x.clientMobile)}</div></td><td><span class="work-badge">${escW(x.stage)}</span></td><td>${escW(x.editor||"Unassigned")}</td><td>${escW(x.dueDate||"—")}</td><td>${escW(x.priority||"Medium")}</td><td class="work-actions">${workBtn("edit",x.id,"Edit")} ${workBtn("stage",x.id,"Next","fa-forward")} ${workBtn("revision",x.id,"Revision","fa-message")} ${workBtn("duplicate",x.id,"Copy","fa-copy")} ${workBtn("delete",x.id,"Delete","fa-trash")}</td></tr>`).join("")}</tbody></table></div>`;
     else if(state.workTab==="social") box.innerHTML=`<div style="overflow:auto"><table class="work-table"><thead><tr><th>Post</th><th>Client</th><th>Platform</th><th>Schedule</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map(x=>`<tr><td><div class="work-title">${escW(x.title)}</div><div class="work-sub">${escW(x.contentType)}</div></td><td>${escW(x.clientName)}</td><td>${escW(x.platform)}</td><td>${escW(x.scheduledDate||"—")} ${escW(x.scheduledTime||"")}</td><td><span class="work-badge">${escW(x.status)}</span></td><td class="work-actions">${workBtn("edit",x.id,"Edit")} ${workBtn("delete",x.id,"Delete","fa-trash")}</td></tr>`).join("")}</tbody></table></div><div style="padding:18px;border-top:1px solid var(--border)"><div class="drawer-section-head"><h3>Monthly Execution Cycles</h3><button class="btn btn-primary btn-sm" data-work-action="addcycle">+ Add Cycle</button></div><div style="overflow:auto"><table class="work-table"><thead><tr><th>Client</th><th>Month</th><th>Stage</th><th>Delivery</th><th>Targets</th><th>Actions</th></tr></thead><tbody>${(state.workCycles||[]).map(c=>`<tr><td>${escW(c.clientName||"—")}</td><td>${escW(c.month)}</td><td><span class="work-badge">${escW(c.stage)}</span></td><td>${Number(c.completed?.posts||0)}P · ${Number(c.completed?.reels||0)}R · ${Number(c.completed?.stories||0)}S · ${Number(c.completed?.shoots||0)} Sh</td><td>${Number(c.targets?.posts||0)}P · ${Number(c.targets?.reels||0)}R · ${Number(c.targets?.stories||0)}S · ${Number(c.targets?.shoots||0)} Sh</td><td class="work-actions">${workBtn("cycleNext",c.id,"Next","fa-forward")}${workBtn("cyclePost",c.id,"+ Post","fa-plus")}${workBtn("cycleReel",c.id,"+ Reel","fa-plus")}</td></tr>`).join("")||'<tr><td colspan="6">No monthly cycles yet.</td></tr>'}</tbody></table></div></div>`;
@@ -4325,6 +4358,149 @@
     else if(state.workTab==="designs") box.innerHTML=`<div style="overflow:auto"><table class="work-table"><thead><tr><th>Design</th><th>Client</th><th>Designer</th><th>Stage</th><th>Priority</th><th>Actions</th></tr></thead><tbody>${rows.map(x=>`<tr><td><div class="work-title">${escW(x.title)}</div><div class="work-sub">${escW(x.category)} · ${escW(x.aspectRatio)}</div></td><td>${escW(x.clientName)}</td><td>${escW(x.designer)}</td><td><span class="work-badge">${escW(x.stage)}</span></td><td>${escW(x.priority)}</td><td class="work-actions">${workBtn("edit",x.id,"Edit")} ${workBtn("delete",x.id,"Delete","fa-trash")}</td></tr>`).join("")}</tbody></table></div>`;
     else box.innerHTML=`<div style="overflow:auto"><table class="work-table"><thead><tr><th>Business</th><th>Client</th><th>Plan</th><th>Payment</th><th>Delivery</th><th>Stage</th><th>Actions</th></tr></thead><tbody>${rows.map(x=>`<tr><td><div class="work-title">${escW(x.businessName)}</div><div class="work-sub">${escW(x.instagram||"")}</div></td><td>${escW(x.clientName)}<div class="work-sub">${escW(x.clientMobile)}</div></td><td>${escW(x.plan)} · ₹${Number(x.amount||0).toLocaleString("en-IN")}</td><td><span class="work-badge">${escW(x.paymentStatus)}</span></td><td>${escW(x.deliveryStatus)}</td><td>${escW(x.stage)}</td><td class="work-actions">${workBtn("edit",x.id,"Edit")} ${workBtn("delete",x.id,"Delete","fa-trash")}</td></tr>`).join("")}</tbody></table></div>`;
   }
+  /* =====================================================================
+     64 Festival Posts — sales pipeline board
+     Lead → Interested → Details Done → Demo Done → Payment Done →
+     Posts Sending (64) → Completed.  Payment aavta Payments ma auto jaay.
+     ===================================================================== */
+  const FEST_STAGES = ["Lead","Interested","Details Done","Demo Done","Payment Done","Posts Sending","Completed"];
+  const FEST_META = {
+    "Lead":          { icon:"fa-user-plus",           sub:"Navo lead aavyo" },
+    "Interested":    { icon:"fa-thumbs-up",           sub:"Process samjavi · interested" },
+    "Details Done":  { icon:"fa-clipboard-check",     sub:"Business details malya" },
+    "Demo Done":     { icon:"fa-circle-play",         sub:"Demo batavyo · payment baki" },
+    "Payment Done":  { icon:"fa-indian-rupee-sign",   sub:"Payment aavi gayu" },
+    "Posts Sending": { icon:"fa-paper-plane",         sub:"64 posts mokalay che" },
+    "Completed":     { icon:"fa-flag-checkered",      sub:"Badha 64 moklya" },
+    "Lost":          { icon:"fa-circle-xmark",        sub:"Na thayu" }
+  };
+  const FEST_NEXT_LABEL = { "Lead":"Interested ✓", "Interested":"Details Done ✓", "Details Done":"Demo Done ✓" };
+  const WORK_STAGE_DEFAULT_OPTIONS = '<option value="all">All Status</option><option>Shoot Planned</option><option>Assigned to Editor</option><option>Upload</option><option>Revision</option><option>Completed</option>';
+
+  function festPrepareToolbar(){
+    const sel=$("#workStageFilter"), search=$("#workSearch");
+    if(state.workTab!=="social"){ const ab=$("#workAddBtn"); if(ab) ab.onclick=null; }
+    if(state.workTab==="festival"){
+      const head=$("#view-work")?.querySelector(".page-head");
+      if(head){ head.querySelector("h1").textContent="64 Festival Posts"; head.querySelector("p").textContent="Lead → Interested → Details → Demo → Payment → 64 Posts"; }
+      const ab=$("#workAddBtn"); if(ab) ab.innerHTML='<i class="fa-solid fa-plus"></i> New Order';
+      if(sel && !sel.dataset.fest){ sel.innerHTML='<option value="all">All Stages</option>'+FEST_STAGES.concat(["Lost"]).map(s=>`<option>${s}</option>`).join(""); sel.dataset.fest="1"; }
+      if(search) search.placeholder="Search business, client, mobile, Instagram…";
+    } else if(sel && sel.dataset.fest){
+      sel.innerHTML=WORK_STAGE_DEFAULT_OPTIONS; delete sel.dataset.fest;
+      if(search) search.placeholder="Search client, title, status…";
+    }
+  }
+
+  function festBtn(action,id,label,icon,kind="ghost"){ return `<button class="btn btn-${kind} btn-sm" data-fest-action="${action}" data-id="${escW(id)}"><i class="fa-solid ${icon}"></i> ${label}</button>`; }
+
+  function festCard(o){
+    const idx=FEST_STAGES.indexOf(o.stage), pre=idx>=0 && idx<=3, lost=o.stage==="Lost";
+    const hasMoney=o.amount!==undefined, canPay=can("payments");
+    const sent=Number(o.postsSent)||0, total=Number(o.postsTotal)||64, remaining=total-sent;
+    let main="";
+    if(lost) main=festBtn("reopen",o.id,"Pacho Kholo","fa-rotate-left");
+    else if(o.stage==="Demo Done") main=canPay?festBtn("pay",o.id,(o.paidAmount>0?`Baki Lo ${smFmt(o.pendingAmount)}`:"Payment Lo"),"fa-indian-rupee-sign","primary"):'<span class="fest-wait"><i class="fa-regular fa-clock"></i> Payment baki</span>';
+    else if(pre) main=festBtn("next",o.id,FEST_NEXT_LABEL[o.stage],"fa-check","primary");
+    else if(o.stage==="Payment Done"||o.stage==="Posts Sending") main=festBtn("posts",o.id,"+ Posts","fa-paper-plane","primary")+festBtn("postsall",o.id,`Badha (${remaining})`,"fa-check-double");
+    else main='<span class="fest-wait ok"><i class="fa-solid fa-circle-check"></i> Delivered</span>';
+    const sec=[];
+    if(pre && idx>0 && !(o.paidAmount>0)) sec.push(festBtn("back",o.id,"Pachi","fa-arrow-left"));
+    if(pre && !(o.paidAmount>0)) sec.push(festBtn("lost",o.id,"Lost","fa-ban"));
+    const money=hasMoney?`<div class="fest-money"><b>${smFmt(o.amount)}</b>${o.paidAmount>0?` <span>· Paid ${smFmt(o.paidAmount)}${o.pendingAmount>0?` · Baki ${smFmt(o.pendingAmount)}`:""}</span>`:""}</div>`:"";
+    const prog=idx>=4?`<div class="fest-prog"><div class="sm-progress"><i class="teal" style="width:${smPct(sent,total)}%"></i></div><small>${sent} / ${total} posts moklya</small></div>`:"";
+    return `<div class="fest-card ${lost?"lost":""}">
+      <div class="fest-card-top"><div><b>${escW(o.businessName||o.clientName||"—")}</b><small>${escW(o.clientName||"")}${o.clientMobile?" · "+escW(o.clientMobile):""}</small></div>${o.leadId?`<span class="fest-chip" title="${escW(o.leadId)}">Lead</span>`:""}</div>
+      ${money}${prog}${o.stage==="Lost"&&o.lostReason?`<small class="fest-reason">${escW(o.lostReason)}</small>`:""}
+      <div class="fest-actions">${main}</div>
+      <div class="fest-actions sec">${sec.join("")}${festBtn("detail",o.id,"Details","fa-list-check")}${workBtn("edit",o.id,"","fa-pen")}${workBtn("delete",o.id,"","fa-trash")}</div>
+    </div>`;
+  }
+
+  function renderFestivalBoard(all){
+    const box=$("#workList"); if(!box) return;
+    const q=($("#workSearch")?.value||"").trim().toLowerCase(), sf=$("#workStageFilter")?.value||"all";
+    const rows=all.filter(o=>(sf==="all"||o.stage===sf) && (!q||[o.businessName,o.clientName,o.clientMobile,o.instagram,o.stage].some(v=>String(v||"").toLowerCase().includes(q))));
+    const count=(st)=>all.filter(o=>st.includes(o.stage));
+    const active=all.filter(o=>!["Completed","Lost"].includes(o.stage));
+    const demo=count(["Demo Done"]), toSend=count(["Payment Done","Posts Sending"]);
+    const pendingAmt=demo.reduce((n,o)=>n+(Number(o.pendingAmount)||0),0);
+    const postsLeft=toSend.reduce((n,o)=>n+((Number(o.postsTotal)||64)-(Number(o.postsSent)||0)),0);
+    const card=(l,n,s)=>`<div class="work-summary-card"><div class="lbl">${l}</div><div class="num">${n}</div><div class="work-sub">${s}</div></div>`;
+    $("#workSummary").innerHTML=card("Active Orders",active.length,`${count(["Lead"]).length} navi lead · ${count(["Interested","Details Done"]).length} process ma`)
+      +card("Payment Baki",demo.length,all.some(o=>o.amount===undefined)?"Demo pachi payment":`${smFmt(pendingAmt)} aavvana baki`)
+      +card("Posts Moklva Na",toSend.length,`${postsLeft} posts baki`)
+      +card("Completed",count(["Completed"]).length,"64 / 64 delivered");
+    const cols=FEST_STAGES.concat(all.some(o=>o.stage==="Lost")?["Lost"]:[]);
+    box.innerHTML=`<div class="fest-board">${cols.map(st=>{
+      const list=rows.filter(o=>o.stage===st), m=FEST_META[st];
+      return `<div class="fest-col ${st==="Lost"?"lost":""}"><div class="fest-col-head"><i class="fa-solid ${m.icon}"></i><div><b>${st}</b><small>${m.sub}</small></div><span class="fest-count">${list.length}</span></div><div class="fest-col-body">${list.map(festCard).join("")||'<div class="fest-empty">—</div>'}</div></div>`;
+    }).join("")}</div>`;
+    box.onclick=(e)=>{ const b=e.target.closest("[data-fest-action]"); if(b) festAction(b.dataset.festAction,b.dataset.id); };
+  }
+
+  async function festAction(action,id){
+    const o=(state.workRows||[]).find(x=>x.id===id); if(!o) return;
+    const remaining=(Number(o.postsTotal)||64)-(Number(o.postsSent)||0);
+    try{
+      if(action==="detail") return openFestDetail(id);
+      if(action==="next"){ await Api.setFestivalStage(id,FEST_STAGES[FEST_STAGES.indexOf(o.stage)+1]); }
+      else if(action==="back"){ await Api.setFestivalStage(id,FEST_STAGES[FEST_STAGES.indexOf(o.stage)-1]); }
+      else if(action==="reopen"){ await Api.setFestivalStage(id,"Lead"); }
+      else if(action==="lost"){ const reason=prompt("Kem na thayu? (optional)",""); if(reason===null) return; await Api.setFestivalStage(id,"Lost",reason); }
+      else if(action==="pay"){
+        if(!(Number(o.amount)>0)) return showToast("Pehla Edit ma order ni amount nakho","error");
+        const v=prompt(`Payment amount (baki ${smFmt(o.pendingAmount)})`,o.pendingAmount); if(v===null) return;
+        const amount=Number(v); if(!(amount>0)) return showToast("Sachi amount nakho","error");
+        const method=prompt("Payment method (UPI / Cash / Bank)","UPI"); if(method===null) return;
+        await Api.addFestivalPayment(id,{amount,method,date:workToday()});
+        showToast("Payment Payments tab ma add thai gayu ✓","success");
+      }
+      else if(action==="posts"){
+        const v=prompt(`Ketla posts moklya? (baki ${remaining})`,Math.min(5,remaining)); if(v===null) return;
+        const count=parseInt(v,10); if(!count) return showToast("Sacho number nakho","error");
+        await Api.addFestivalPosts(id,count);
+      }
+      else if(action==="postsall"){ if(remaining>0) await Api.addFestivalPosts(id,remaining); }
+      const ov=$("#festDetailOverlay"); if(ov) ov.hidden=true;
+      await loadWorkRows();
+    }catch(e){ showToast(e.message,"error"); }
+  }
+
+  function openFestDetail(id){
+    const o=(state.workRows||[]).find(x=>x.id===id); if(!o) return;
+    let ov=$("#festDetailOverlay");
+    if(!ov){
+      ov=document.createElement("div"); ov.id="festDetailOverlay"; ov.className="modal-overlay"; ov.hidden=true; document.body.appendChild(ov);
+      ov.addEventListener("click",(e)=>{
+        if(e.target===ov||e.target.closest("[data-fest-close]")){ ov.hidden=true; return; }
+        const rm=e.target.closest("[data-fest-rmpay]"); if(!rm) return;
+        openConfirm("Payment entry kadhvi?","Aa payment entry kadhi nakhvi che? Payments tab ma pan update thase.",async()=>{
+          try{ await Api.removeFestivalPayment(rm.dataset.id,rm.dataset.entry); ov.hidden=true; await loadWorkRows(); showToast("Payment entry kadhi","success"); }catch(err){ showToast(err.message,"error"); }
+        });
+      });
+    }
+    const idx=FEST_STAGES.indexOf(o.stage);
+    const steps=FEST_STAGES.map((s,i)=>`<div class="fest-step ${i<idx?"done":i===idx?"now":""}"><i class="fa-solid ${i<idx?"fa-check":FEST_META[s].icon}"></i><b>${s}</b><small>${escW((o.stageDates||{})[s]||"")}</small></div>`).join("");
+    const pays=(o.paymentHistory||[]).map(h=>`<div class="fest-row"><span>${escW(h.date)}</span><b>${smFmt(h.amount)}</b><span>${escW(h.method||"")}</span><span>${escW(h.addedBy||"")}</span>${can("payments")&&!(o.postsSent>0)?`<button class="btn btn-ghost btn-sm" data-fest-rmpay data-id="${escW(o.id)}" data-entry="${escW(h.id)}"><i class="fa-solid fa-trash"></i></button>`:""}</div>`).join("")||'<div class="fest-empty">Haju payment nathi aavyu.</div>';
+    const act=(o.activity||[]).slice().reverse().slice(0,15).map(a=>`<div class="fest-row"><span>${escW(String(a.at||"").slice(0,10))}</span><span class="grow">${escW(a.text)}</span><span>${escW(a.by||"")}</span></div>`).join("")||'<div class="fest-empty">—</div>';
+    ov.innerHTML=`<div class="modal modal-lg"><div class="modal-head"><h2>${escW(o.businessName||o.clientName)} <small class="fest-chip">${escW(o.stage)}</small></h2><button class="icon-btn" data-fest-close><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="modal-body fest-detail"><div class="fest-steps">${steps}</div>
+      <div class="fest-info"><div><label>Client</label>${escW(o.clientName||"—")}</div><div><label>Mobile</label>${escW(o.clientMobile||"—")}</div><div><label>Instagram</label>${escW(o.instagram||"—")}</div><div><label>Plan</label>${escW(o.plan||"—")}${o.amount!==undefined?" · "+smFmt(o.amount):""}</div><div><label>Posts</label>${o.postsSent||0} / ${o.postsTotal||64}</div><div><label>Drive</label>${o.driveLink?`<a href="${escW(o.driveLink)}" target="_blank" rel="noopener">Open</a>`:"—"}</div></div>
+      ${o.amount!==undefined?`<h4>Payments</h4>${pays}`:""}<h4>History</h4>${act}</div></div>`;
+    ov.hidden=false;
+  }
+
+  async function festLoadLeadOptions(){
+    const sel=$("#wfLead"); if(!sel) return;
+    try{
+      const leads=await Api.getLeads(); const used=new Set((state.workRows||[]).map(x=>x.leadId).filter(Boolean));
+      const open=leads.filter(l=>!["Converted","Lost"].includes(l.status)&&!used.has(l.id));
+      sel.innerHTML='<option value="">— Lead vagar (navo client) —</option>'+open.map(l=>`<option value="${escW(l.id)}">${escW(l.name)}${l.businessName?" · "+escW(l.businessName):""}${l.mobile?" · "+escW(l.mobile):""}</option>`).join("");
+      sel.onchange=()=>{ const l=open.find(x=>x.id===sel.value); if(!l) return; const set=(i,v)=>{ const el=$("#"+i); if(el&&!el.value) el.value=v||""; }; set("wfClient",l.name); set("wfBusiness",l.businessName); set("wfMobile",l.mobile); set("wfInsta",l.instagram); if(l.expectedValue){ const a=$("#wfAmount"); if(a&&(!a.value||a.value==="299")) a.value=l.expectedValue; } };
+    }catch(_){ sel.closest("div").remove(); }
+  }
+
   function workField(label,id,type="text",value="",full=false,extra=""){ return `<div class="${full?'full':''}"><label>${escW(label)}</label>${type==="textarea"?`<textarea id="${id}" ${extra}>${escW(value)}</textarea>`:`<input id="${id}" type="${type}" value="${escW(value)}" ${extra}>`}</div>`; }
   function openWorkModal(type="production",item=null){
     state.workEditing=item?{type,item}:null; $("#workEditId").value=item?.id||""; $("#workEditType").value=type; $("#workModalTitle").textContent=(item?"Edit ":"Add ")+WORK_TAB_LABELS[type];
@@ -4333,8 +4509,8 @@
     else if(type==="shoots") f=`<div class="work-form-grid">${workField("Client Name","wfClient","text",item?.clientName||"")}${workField("Client Mobile","wfMobile","text",item?.clientMobile||"")}${workField("Shoot Title *","wfTitle","text",item?.title||"",true,"required")}${workField("Shoot Type","wfType","text",item?.shootType||"Reels Batch")}${workField("Shoot Date","wfDate","date",item?.shootDate||"")}${workField("Call Time","wfCall","text",item?.callTime||"")}${workField("Wrap Time","wfWrap","text",item?.wrapTime||"")}${workField("Location","wfLocation","text",item?.location||"",true)}${workField("Reels Count","wfCount","number",item?.plannedDeliverables?.reelsCount||0)}${workField("Shot List / Notes","wfNotes","textarea",item?.plannedDeliverables?.shotListNotes||item?.notes||"",true)}</div>`;
     else if(type==="social") f=`<div class="work-form-grid">${workField("Client Name","wfClient","text",item?.clientName||"")}${workField("Title *","wfTitle","text",item?.title||"",true,"required")}${workField("Platform","wfPlatform","text",item?.platform||"Instagram")}${workField("Content Type","wfType","text",item?.contentType||"Post")}${workField("Scheduled Date","wfDate","date",item?.scheduledDate||"")}${workField("Scheduled Time","wfTime","time",item?.scheduledTime||"")}${workField("Status","wfStatus","text",item?.status||"Draft")}${workField("Media URL","wfMedia","url",item?.mediaAssetUrl||"")}${workField("Caption","wfCaption","textarea",item?.caption||"",true)}${workField("Hashtags","wfHash","text",item?.hashtags||"",true)}</div>`;
     else if(type==="designs") f=`<div class="work-form-grid">${workField("Client Name","wfClient","text",item?.clientName||"")}${workField("Design Title *","wfTitle","text",item?.title||"",true,"required")}${workField("Category","wfType","text",item?.category||"Post")}${workField("Aspect Ratio","wfRatio","text",item?.aspectRatio||"4:5")}${workField("Designer","wfDesigner","text",item?.designer||"Unassigned")}${workField("Stage","wfStatus","text",item?.stage||"Brief")}${workField("Priority","wfPriority","text",item?.priority||"Medium")}${workField("Canva/Figma URL","wfMedia","url",item?.driveLinks?.figmaCanva||"")}${workField("Notes","wfNotes","textarea",item?.notes||"",true)}</div>`;
-    else f=`<div class="work-form-grid">${workField("Business Name","wfBusiness","text",item?.businessName||"")}${workField("Client Name","wfClient","text",item?.clientName||"")}${workField("Mobile","wfMobile","text",item?.clientMobile||"")}${workField("Plan","wfPlan","text",item?.plan||"₹299")}${workField("Amount","wfAmount","number",item?.amount||0)}${workField("Paid Amount","wfPaid","number",item?.paidAmount||0)}${workField("Payment Status","wfStatus","text",item?.paymentStatus||"Pending")}${workField("Delivery Status","wfDelivery","text",item?.deliveryStatus||"Pending")}${workField("Stage","wfStage","text",item?.stage||"New")}${workField("Drive Link","wfMedia","url",item?.driveLink||"")}${workField("Notes","wfNotes","textarea",item?.notes||"",true)}</div>`;
-    $("#workFormFields").innerHTML=f; $("#workModalOverlay").hidden=false;
+    else f=`<div class="work-form-grid">${!item&&can("leads")?'<div class="full"><label>Lead mathi lo (optional)</label><select id="wfLead"><option value="">Loading…</option></select></div>':""}${workField("Business Name","wfBusiness","text",item?.businessName||"")}${workField("Client Name","wfClient","text",item?.clientName||"")}${workField("Mobile","wfMobile","text",item?.clientMobile||"")}${workField("Instagram","wfInsta","text",item?.instagram||"")}${workField("Plan","wfPlan","text",item?.plan||"₹299")}${can("payments")?workField("Amount (₹)","wfAmount","number",item?item.amount:299):""}${workField("Drive Link (posts)","wfMedia","url",item?.driveLink||"",true)}${workField("Notes","wfNotes","textarea",item?.notes||"",true)}</div>`;
+    $("#workFormFields").innerHTML=f; $("#workModalOverlay").hidden=false; if(type==="festival") festLoadLeadOptions();
   }
   function closeWorkModal(){ $("#workModalOverlay").hidden=true; state.workEditing=null; }
   async function submitWorkForm(e){ e.preventDefault(); const type=$("#workEditType").value,id=$("#workEditId").value; const val=id=>$("#"+id)?.value||""; let d={};
@@ -4342,7 +4518,7 @@
     else if(type==="shoots") d={clientName:val("wfClient"),clientMobile:val("wfMobile"),title:val("wfTitle"),shootType:val("wfType"),shootDate:val("wfDate"),callTime:val("wfCall"),wrapTime:val("wfWrap"),location:val("wfLocation"),plannedDeliverables:{reelsCount:Number(val("wfCount"))||0,photosCount:0,longVideosCount:0,shotListNotes:val("wfNotes")},notes:val("wfNotes")};
     else if(type==="social") d={clientName:val("wfClient"),title:val("wfTitle"),platform:val("wfPlatform"),contentType:val("wfType"),scheduledDate:val("wfDate"),scheduledTime:val("wfTime"),status:val("wfStatus"),mediaAssetUrl:val("wfMedia"),caption:val("wfCaption"),hashtags:val("wfHash")};
     else if(type==="designs") d={clientName:val("wfClient"),title:val("wfTitle"),category:val("wfType"),aspectRatio:val("wfRatio"),designer:val("wfDesigner"),stage:val("wfStatus"),priority:val("wfPriority"),driveLinks:{figmaCanva:val("wfMedia")},notes:val("wfNotes")};
-    else {const amount=Number(val("wfAmount"))||0,paid=Number(val("wfPaid"))||0;d={businessName:val("wfBusiness"),clientName:val("wfClient"),clientMobile:val("wfMobile"),plan:val("wfPlan"),amount,paidAmount:paid,paymentStatus:val("wfStatus"),deliveryStatus:val("wfDelivery"),stage:val("wfStage"),driveLink:val("wfMedia"),notes:val("wfNotes")};}
+    else { d={leadId:val("wfLead"),businessName:val("wfBusiness"),clientName:val("wfClient"),clientMobile:val("wfMobile"),instagram:val("wfInsta"),plan:val("wfPlan"),driveLink:val("wfMedia"),notes:val("wfNotes")}; if($("#wfAmount")) d.amount=Number(val("wfAmount"))||0; }
     try { if(type==="production") id?await Api.updateProduction(id,d):await Api.createProduction(d); else if(type==="shoots") id?await Api.updateShoot(id,d):await Api.createShoot(d); else if(type==="social") id?await Api.updateSocialPost(id,d):await Api.createSocialPost(d); else if(type==="designs") id?await Api.updateDesign(id,d):await Api.createDesign(d); else id?await Api.updateFestivalOrder(id,d):await Api.createFestivalOrder(d); closeWorkModal(); await renderWorkView(); showToast("Work saved successfully","success"); } catch(err){showToast(err.message,"error");}
   }
   async function workAction(action,id){ const item=state.workRows.find(x=>x.id===id); if(["addcycle"].includes(action)){} else if(["cycleNext","cyclePost","cycleReel"].includes(action)){ /* cycle action */ } else if(!item)return; try{
@@ -4363,10 +4539,898 @@
     $("#workList")?.addEventListener("click",e=>{const b=e.target.closest("[data-work-action]");if(b)workAction(b.dataset.workAction,b.dataset.id);});
   }
 
+  /* ================================================================== */
+  /* Packages → Management                                              */
+  /* List → View → Overview | Platforms | Monthly Work | Finance |      */
+  /* Activity. A Management package is an ongoing monthly service.      */
+  /* ================================================================== */
+  Object.assign(PK_ACTION_LABEL, { upload_post: "Upload logged", upload_put: "Upload updated", upload_delete: "Upload removed", ad_post: "Ad added", ad_put: "Ad updated", ad_delete: "Ad removed" });
+  const MP_AD_TYPES = ["Reel Boost", "Post Boost", "Ad Campaign"];
+  const MP_AD_PLATFORMS = ["Meta (Instagram & Facebook)", "Instagram", "Facebook", "YouTube", "Google"];
+  const MP_AD_STATUSES = ["Scheduled", "Running", "Paused", "Completed"];
+
+  const MP = {
+    list: [], current: null, tab: "overview", month: "",
+    filters: { q: "", status: "" },
+    editingUploadId: null, editingPlatform: null
+  };
+  const MP_KINDS = [["post", "Post", "posts"], ["reel", "Reel", "reels"], ["story", "Story", "stories"]];
+
+  const mpMonthKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  const mpMonthLabel = (key) => {
+    const [y, m] = String(key).split("-").map(Number);
+    return y ? new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "long", year: "numeric" }) : "";
+  };
+  const mpMonthsBetween = (startKey, endKey) => {
+    const out = [];
+    let [y, m] = startKey.split("-").map(Number);
+    const [ey, em] = endKey.split("-").map(Number);
+    while ((y < ey || (y === ey && m <= em)) && out.length < 36) {
+      out.push(`${y}-${String(m).padStart(2, "0")}`);
+      m++; if (m > 12) { m = 1; y++; }
+    }
+    return out;
+  };
+  const mpIcon = (name) => {
+    const n = String(name).toLowerCase();
+    const map = [["instagram", "fa-brands fa-instagram"], ["facebook", "fa-brands fa-facebook"], ["youtube", "fa-brands fa-youtube"],
+      ["linkedin", "fa-brands fa-linkedin"], ["twitter", "fa-brands fa-x-twitter"], ["x", "fa-brands fa-x-twitter"], ["whatsapp", "fa-brands fa-whatsapp"]];
+    const hit = map.find(([k]) => n.includes(k));
+    return `<i class="${hit ? hit[1] : "fa-solid fa-globe"}"></i>`;
+  };
+  const mpPlatformChips = (p) => (p.platforms || []).length
+    ? `<div class="mp-plats">${p.platforms.map((x) => `<span class="mp-plat ${x.active ? "" : "off"}" title="${escapeHtml(x.handle || x.name)}">${mpIcon(x.name)} ${escapeHtml(x.name)}</span>`).join("")}</div>`
+    : `<span class="pk-sub">No platforms</span>`;
+
+  // "Posts 4 / 12" with a bar only where a monthly target exists
+  function mpTargetRows(p, compact) {
+    const pr = p.progress || {};
+    const tm = pr.thisMonth || { posts: 0, reels: 0, stories: 0 };
+    const tg = pr.targets || { posts: 0, reels: 0, stories: 0 };
+    return `<div class="pk-mini">${MP_KINDS.map(([, label, key]) => {
+      const done = tm[key] || 0, target = tg[key] || 0;
+      const pct = target ? Math.min(100, Math.floor((done / target) * 100)) : 0;
+      if (compact && !target && !done) return "";
+      return `<div class="mp-row"><span class="pk-mini-label">${label}s</span>
+        ${target ? `<div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>` : `<div class="mp-nobar"></div>`}
+        <span class="pk-mini-count">${done}${target ? ` / ${target}` : ""}</span></div>`;
+    }).join("")}</div>`;
+  }
+
+  async function renderManagementView(arg) {
+    const listPage = $("#mpListPage"), detail = $("#mpDetailPage");
+    if (!listPage || !detail) return;
+    try {
+      MP.list = (await Api.getPackages()).filter((p) => p.type === "Management");
+    } catch (err) {
+      MP.list = [];
+      showToast("Packages load na thaya: " + err.message, "error");
+    }
+    if (arg) {
+      const pkg = MP.list.find((p) => p.id === arg);
+      if (!pkg) { showToast("Package malyu nahi", "error"); window.location.hash = "management"; return; }
+      MP.current = pkg;
+      if (!MP.month) MP.month = mpMonthKey();
+      listPage.hidden = true; detail.hidden = false;
+      renderMpDetail();
+      return;
+    }
+    MP.current = null;
+    detail.hidden = true; listPage.hidden = false;
+    $("#mpAddBtn").style.display = canFull("payments") ? "" : "none";
+    renderMpChips();
+    renderMpList();
+  }
+  const refreshManagementIfVisible = async () => {
+    const v = $("#view-management");
+    if (v && v.classList.contains("active")) await renderManagementView(parseHash().arg);
+  };
+
+  function renderMpChips() {
+    $("#mpStatusChips").innerHTML = ["", ...PK_STATUSES].map((st) =>
+      `<button type="button" class="chip ${st === MP.filters.status ? "active" : ""}" data-mp-status="${escapeHtml(st)}">${st || "All"}</button>`).join("");
+    $("#mpSearch").value = MP.filters.q;
+  }
+
+  function renderMpList() {
+    const q = MP.filters.q.trim().toLowerCase();
+    const rows = MP.list.filter((p) =>
+      (!q || [p.clientName, p.clientId, p.name, p.id].some((v) => (v || "").toLowerCase().includes(q))) &&
+      (!MP.filters.status || p.status === MP.filters.status));
+    $("#mpEmpty").hidden = rows.length > 0;
+    $("#mpTableBody").innerHTML = rows.map((p) => `<tr>
+      <td><b>${escapeHtml(p.clientName)}</b><div class="pk-sub">${escapeHtml(p.clientId || "")}</div></td>
+      <td><b>${escapeHtml(p.name)}</b><div class="pk-sub">${escapeHtml(p.id)}</div></td>
+      <td>${mpPlatformChips(p)}</td>
+      <td><div>${escapeHtml(fmtDate(p.startDate))}</div><div class="pk-sub">${p.endDate ? "Renews / ends " + escapeHtml(fmtDate(p.endDate)) : "Ongoing"}</div></td>
+      <td class="cell-amount">${escapeHtml(pkAmountLabel(p))}</td>
+      <td>${mpTargetRows(p, true) || ""}</td>
+      <td><span class="pk-status ${pkStatusClass(p.status)}">${escapeHtml(p.status)}</span></td>
+      <td><button class="btn btn-outline btn-sm" data-mp-view="${escapeHtml(p.id)}">View</button></td>
+    </tr>`).join("");
+  }
+
+  /* ------------------------------ detail ---------------------------- */
+  function renderMpDetail() {
+    const p = MP.current;
+    const tabs = [["overview", "Overview"], ["platforms", "Platforms"], ["work", "Monthly Work"], ["ads", "Ads"]];
+    if (can("payments")) tabs.push(["finance", "Finance"]);
+    if (can("activity")) tabs.push(["activity", "Activity"]);
+    if (!tabs.some((t) => t[0] === MP.tab)) MP.tab = "overview";
+    const editable = canFull("payments");
+    $("#mpDetailPage").innerHTML = `
+      <a href="#management" class="pk-back"><i class="fa-solid fa-arrow-left"></i> Management Packages</a>
+      <div class="view-header pk-detail-head">
+        <div>
+          <h1>Management Package</h1>
+          <p class="view-subtitle"><b>${escapeHtml(p.clientName)}</b></p>
+          <div class="pk-meta"><span class="pk-id">${escapeHtml(p.id)}</span>
+            <span class="pk-status ${pkStatusClass(p.status)}">${escapeHtml(p.status)}</span>
+            <span class="pk-sub">${escapeHtml(p.name)}</span></div>
+        </div>
+        ${editable ? `<div class="pk-actions">
+          <button class="btn btn-primary" data-mp-act="edit"><i class="fa-solid fa-pen"></i> Edit Package</button>
+          <details class="pk-more"><summary class="btn btn-ghost">More <i class="fa-solid fa-chevron-down"></i></summary>
+            <div class="pk-more-menu"><button type="button" data-mp-act="delete-pkg"><i class="fa-solid fa-trash"></i> Delete Package</button></div>
+          </details></div>` : ""}
+      </div>
+      <div class="tabs pk-tabs">${tabs.map(([k, l]) => `<button class="tab-btn ${k === MP.tab ? "active" : ""}" data-mp-tab="${k}">${l}</button>`).join("")}</div>
+      <div id="mpTabBody"></div>`;
+    renderMpTab();
+  }
+
+  function renderMpTab() {
+    const body = $("#mpTabBody");
+    if (!body) return;
+    $$("#mpDetailPage [data-mp-tab]").forEach((b) => b.classList.toggle("active", b.dataset.mpTab === MP.tab));
+    const p = MP.current;
+    if (MP.tab === "overview") body.innerHTML = mpOverviewHtml(p);
+    else if (MP.tab === "platforms") body.innerHTML = mpPlatformsHtml(p);
+    else if (MP.tab === "work") body.innerHTML = mpWorkHtml(p);
+    else if (MP.tab === "ads") body.innerHTML = mpAdsHtml(p);
+    else if (MP.tab === "finance") body.innerHTML = mpFinanceHtml(p);
+    else { body.innerHTML = `<p class="muted">Loading…</p>`; mpLoadActivity(p); }
+  }
+
+  function mpOverviewHtml(p) {
+    const info = [["Package Name", escapeHtml(p.name)], ["Client", escapeHtml(p.clientName)], ["Client ID", escapeHtml(p.clientId)],
+      ["Package ID", escapeHtml(p.id)], ["Start Date", escapeHtml(fmtDate(p.startDate))],
+      ["Renewal / End Date", p.endDate ? escapeHtml(fmtDate(p.endDate)) : "Ongoing"], ["Billing Cycle", escapeHtml(p.billingCycle || "Monthly")]];
+    if (can("payments")) info.push(["Amount", escapeHtml(pkAmountLabel(p))]);
+    info.push(["Status", `<span class="pk-status ${pkStatusClass(p.status)}">${escapeHtml(p.status)}</span>`],
+      ["Account Manager", escapeHtml(p.accountManager)], ["Notes", escapeHtml(p.notes)]);
+    const quick = canFull("calendar") && p.status !== "Cancelled";
+    return `<div class="pk-grid">
+      <div class="card pk-card"><h3>Package Information</h3>${pkDl(info)}</div>
+      <div class="card pk-card"><h3>This Month · ${escapeHtml(mpMonthLabel(mpMonthKey()))}</h3>
+        ${mpTargetRows(p, false)}
+        ${quick ? `<div class="mp-quick">${MP_KINDS.map(([k, label]) => `<button type="button" class="btn btn-outline btn-sm" data-mp-act="quick" data-kind="${k}"><i class="fa-solid fa-plus"></i> ${label}</button>`).join("")}</div>
+          <p class="pk-sub" style="margin-top:8px;">One click logs 1 upload for today.</p>` : ""}
+      </div></div>
+      <h3 class="pk-sec">Platforms</h3>
+      <div class="card pk-card">${mpPlatformChips(p)}</div>`;
+  }
+
+  function mpPlatformsHtml(p) {
+    const editable = canFull("payments");
+    const rows = (p.platforms || []).map((x) => `<tr>
+      <td><b>${mpIcon(x.name)} ${escapeHtml(x.name)}</b></td>
+      <td>${x.handle ? escapeHtml(x.handle) : "—"}</td>
+      <td><span class="pk-work ${x.active ? "pk-st-active" : "pk-st-on-hold"}">${x.active ? "Active" : "Paused"}</span></td>
+      <td>${x.posts || 0}</td><td>${x.reels || 0}</td><td>${x.stories || 0}</td>
+      ${editable ? `<td class="pk-row-actions">
+        <button class="icon-btn-sm" title="Edit" data-mp-act="edit-platform" data-name="${escapeHtml(x.name)}"><i class="fa-solid fa-pen"></i></button>
+        <button class="icon-btn-sm" title="Remove" data-mp-act="remove-platform" data-name="${escapeHtml(x.name)}"><i class="fa-solid fa-trash"></i></button></td>` : ""}
+    </tr>`).join("");
+    return `<div class="card table-card">
+      <div class="pk-tab-head"><div><h3>Platforms</h3><div class="pk-summary"><span>Pages handled for this client. Counts are all-time uploads.</span></div></div>
+        ${editable ? `<button class="btn btn-primary btn-sm" data-mp-act="add-platform"><i class="fa-solid fa-plus"></i> Add Platform</button>` : ""}</div>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Platform</th><th>Page link / handle</th><th>Status</th><th>Posts</th><th>Reels</th><th>Stories</th>${editable ? "<th></th>" : ""}</tr></thead>
+      <tbody>${rows}</tbody></table></div>
+      ${(p.platforms || []).length ? "" : `<p class="muted" style="padding:16px 0 2px;">No platforms added yet.</p>`}
+    </div>`;
+  }
+
+  function mpWorkHtml(p) {
+    const pr = p.progress || {};
+    const tg = pr.targets || {};
+    const nowKey = mpMonthKey();
+    const monthsMap = new Map((pr.months || []).map((m) => [m.month, m]));
+    if (!monthsMap.has(nowKey)) monthsMap.set(nowKey, { month: nowKey, posts: 0, reels: 0, stories: 0, total: 0 });
+    const months = [...monthsMap.values()].sort((a, b) => b.month.localeCompare(a.month));
+    if (!months.some((m) => m.month === MP.month)) MP.month = nowKey;
+    const editable = canFull("calendar");
+    const cell = (v, t) => `${v}${t ? ` <span class="pk-sub">/ ${t}</span>` : ""}`;
+    const hit = (m) => (tg.posts || tg.reels || tg.stories)
+      ? ((!tg.posts || m.posts >= tg.posts) && (!tg.reels || m.reels >= tg.reels) && (!tg.stories || m.stories >= tg.stories)
+        ? `<span class="pk-work pk-st-completed">Target met</span>` : `<span class="pk-work pk-st-pending">In progress</span>`) : "—";
+    const uploads = (p.uploads || []).filter((u) => (u.date || "").startsWith(MP.month)).sort((a, b) => b.date.localeCompare(a.date));
+    return `<div class="card table-card">
+        <div class="pk-tab-head"><div><h3>Month by month</h3><div class="pk-summary">
+          <span>Target / month: <b>${tg.posts || 0}</b> posts · <b>${tg.reels || 0}</b> reels · <b>${tg.stories || 0}</b> stories</span></div></div>
+          ${canFull("payments") ? `<button class="btn btn-outline btn-sm" data-mp-act="targets"><i class="fa-solid fa-bullseye"></i> Set Targets</button>` : ""}</div>
+        <div class="table-scroll"><table class="data-table mp-months"><thead><tr><th>Month</th><th>Posts</th><th>Reels</th><th>Stories</th><th>Total</th><th>Target</th></tr></thead><tbody>
+        ${months.map((m) => `<tr class="mp-month-row ${m.month === MP.month ? "active" : ""}" data-mp-month="${m.month}">
+          <td><b>${escapeHtml(mpMonthLabel(m.month))}</b></td><td>${cell(m.posts, tg.posts)}</td><td>${cell(m.reels, tg.reels)}</td><td>${cell(m.stories, tg.stories)}</td>
+          <td><b>${m.total}</b></td><td>${hit(m)}</td></tr>`).join("")}</tbody></table></div></div>
+      <div class="card table-card" style="margin-top:18px;">
+        <div class="pk-tab-head"><div><h3>Uploads · ${escapeHtml(mpMonthLabel(MP.month))}</h3></div>
+          ${editable ? `<button class="btn btn-primary btn-sm" data-mp-act="add-upload"><i class="fa-solid fa-plus"></i> Add Upload</button>` : ""}</div>
+        <div class="table-scroll"><table class="data-table"><thead><tr><th>Date</th><th>Platform</th><th>Type</th><th>Count</th><th>Note</th><th>Added By</th>${editable ? "<th></th>" : ""}</tr></thead><tbody>
+        ${uploads.map((u) => `<tr><td>${escapeHtml(fmtDate(u.date))}</td><td>${u.platform ? mpIcon(u.platform) + " " + escapeHtml(u.platform) : "—"}</td>
+          <td>${escapeHtml(u.kind[0].toUpperCase() + u.kind.slice(1))}</td><td><b>${u.count || 1}</b></td><td>${escapeHtml(u.note) || "—"}</td><td>${escapeHtml(u.addedBy) || "—"}</td>
+          ${editable ? `<td class="pk-row-actions">
+            <button class="icon-btn-sm" title="Edit" data-mp-act="edit-upload" data-id="${escapeHtml(u.id)}"><i class="fa-solid fa-pen"></i></button>
+            <button class="icon-btn-sm" title="Delete" data-mp-act="delete-upload" data-id="${escapeHtml(u.id)}"><i class="fa-solid fa-trash"></i></button></td>` : ""}</tr>`).join("")}
+        </tbody></table></div>
+        ${uploads.length ? "" : `<p class="muted" style="padding:16px 0 2px;">No uploads logged for this month.</p>`}
+      </div>`;
+  }
+
+  function mpAdsHtml(p) {
+    const ads = (p.ads || []).slice().sort((a, b) => (b.startDate || b.createdAt || "").localeCompare(a.startDate || a.createdAt || ""));
+    const money = can("payments");
+    const editable = canFull("calendar");
+    const sm = (p.progress && p.progress.ads) || { total: 0, running: 0, budget: 0, spent: 0, leads: 0 };
+    const stCls = (s) => ({ Running: "pk-st-active", Scheduled: "pk-st-upcoming", Paused: "pk-st-on-hold", Completed: "pk-st-completed" }[s] || "");
+    const num = (n) => Number(n || 0).toLocaleString("en-IN");
+    const rows = ads.map((a) => {
+      const cpl = money && a.leads > 0 && a.spent > 0 ? `<div class="pk-sub">₹${num(Math.round(a.spent / a.leads))} / lead</div>` : "";
+      return `<tr>
+        <td><b>${escapeHtml(a.title)}</b><div class="pk-sub">${escapeHtml(a.type)}${a.linkedTo ? " · " + escapeHtml(a.linkedTo) : ""}</div></td>
+        <td>${escapeHtml(a.platform)}</td>
+        <td><div>${a.startDate ? escapeHtml(fmtDate(a.startDate)) : "—"}</div><div class="pk-sub">${a.endDate ? "to " + escapeHtml(fmtDate(a.endDate)) : ""}</div></td>
+        ${money ? `<td class="cell-amount">${escapeHtml(fmtMoney(a.budget))}</td><td class="cell-amount">${escapeHtml(fmtMoney(a.spent))}</td>` : ""}
+        <td><div class="pk-ad-res"><span>${num(a.reach)} reach</span><span>${num(a.clicks)} clicks</span><span><b>${num(a.leads)}</b> leads</span></div>${cpl}</td>
+        <td><span class="pk-work ${stCls(a.status)}">${escapeHtml(a.status)}</span></td>
+        ${editable ? `<td class="pk-row-actions">
+          <button class="icon-btn-sm" title="Edit" data-mp-act="edit-ad" data-id="${escapeHtml(a.id)}"><i class="fa-solid fa-pen"></i></button>
+          <button class="icon-btn-sm" title="Delete" data-mp-act="delete-ad" data-id="${escapeHtml(a.id)}"><i class="fa-solid fa-trash"></i></button></td>` : ""}
+      </tr>`;
+    }).join("");
+    return `<div class="pk-fin">
+        <div class="card pk-fin-card"><span>Running ads</span><b>${sm.running}</b></div>
+        <div class="card pk-fin-card"><span>Total ads</span><b>${sm.total}</b></div>
+        ${money ? `<div class="card pk-fin-card"><span>Total spent</span><b>${escapeHtml(fmtMoney(sm.spent))}</b></div>` : ""}
+        <div class="card pk-fin-card"><span>Leads from ads</span><b class="pk-green">${num(sm.leads)}</b></div>
+      </div>
+      <div class="card table-card">
+        <div class="pk-tab-head"><div><h3>Ads &amp; Boosts</h3><div class="pk-summary"><span>Reel boosts and Meta ads run for this client.</span></div></div>
+          ${editable ? `<button class="btn btn-primary btn-sm" data-mp-act="add-ad"><i class="fa-solid fa-plus"></i> Add Ad</button>` : ""}</div>
+        <div class="table-scroll"><table class="data-table"><thead><tr><th>Ad</th><th>Platform</th><th>Dates</th>${money ? "<th>Budget</th><th>Spent</th>" : ""}<th>Results</th><th>Status</th>${editable ? "<th></th>" : ""}</tr></thead>
+        <tbody>${rows}</tbody></table></div>
+        ${ads.length ? "" : `<p class="muted" style="padding:16px 0 2px;">No ads added yet. Add each reel boost or Meta ad you run for this client.</p>`}
+      </div>`;
+  }
+
+  function openMpAd(ad = null) {
+    MP.editingAdId = ad ? ad.id : null;
+    $("#mpAdTitle").textContent = ad ? "Edit Ad" : "Add Ad";
+    $("#mpaType").innerHTML = pkOpts(MP_AD_TYPES, ad ? ad.type : "Reel Boost");
+    $("#mpaPlatform").innerHTML = pkOpts(MP_AD_PLATFORMS, ad ? ad.platform : MP_AD_PLATFORMS[0]);
+    $("#mpaStatus").innerHTML = pkOpts(MP_AD_STATUSES, ad ? ad.status : "Running");
+    $("#mpaTitle").value = ad ? ad.title : "";
+    $("#mpaLinked").value = ad ? ad.linkedTo : "";
+    $("#mpaStart").value = ad ? ad.startDate : pkTodayStr();
+    $("#mpaEnd").value = ad ? ad.endDate : "";
+    const money = can("payments");
+    $("#mpaBudget").value = ad ? ad.budget || 0 : 0;
+    $("#mpaSpent").value = ad ? ad.spent || 0 : 0;
+    $("#mpaBudget").disabled = !money; $("#mpaSpent").disabled = !money;
+    $("#mpaReach").value = ad ? ad.reach || 0 : 0;
+    $("#mpaClicks").value = ad ? ad.clicks || 0 : 0;
+    $("#mpaLeads").value = ad ? ad.leads || 0 : 0;
+    $("#mpaNote").value = ad ? ad.note : "";
+    $("#mpAdOverlay").hidden = false;
+  }
+
+  // Payments are grouped by the month they are FOR (falls back to the date received)
+  function mpMonthlyFinance(p) {
+    const startKey = (p.startDate || "").slice(0, 7) || mpMonthKey();
+    const endKey = mpMonthKey();
+    const keys = mpMonthsBetween(startKey <= endKey ? startKey : endKey, endKey);
+    const fee = Number(p.totalAmount) || 0;
+    const paidBy = {};
+    (p.paymentHistory || []).forEach((h) => {
+      const k = h.forMonth || (h.date || "").slice(0, 7);
+      paidBy[k] = (paidBy[k] || 0) + (Number(h.amount) || 0);
+    });
+    return keys.map((k) => {
+      const paid = paidBy[k] || 0;
+      return { month: k, fee, paid, pending: Math.max(fee - paid, 0), status: paid <= 0 ? "Pending" : paid >= fee ? "Paid" : "Partial" };
+    }).reverse();
+  }
+
+  function mpFinanceHtml(p) {
+    const monthly = p.billingCycle === "Monthly" ? mpMonthlyFinance(p) : [];
+    const totalPaid = Number(p.paidAmount) || 0;
+    const pendingMonths = monthly.reduce((n, m) => n + m.pending, 0);
+    const cur = monthly[0];
+    const hist = (p.paymentHistory || []).slice().sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    const editable = canFull("payments");
+    const st = (s) => `<span class="pk-work ${s === "Paid" ? "pk-st-completed" : s === "Partial" ? "pk-st-in-progress" : "pk-st-pending"}">${s}</span>`;
+    return `<div class="pk-fin">
+        <div class="card pk-fin-card"><span>Fee</span><b>${escapeHtml(pkAmountLabel(p))}</b></div>
+        <div class="card pk-fin-card"><span>Total Paid</span><b class="pk-green">${escapeHtml(fmtMoney(totalPaid))}</b></div>
+        <div class="card pk-fin-card"><span>${monthly.length ? "Pending (all months)" : "Pending"}</span><b class="pk-red">${escapeHtml(fmtMoney(monthly.length ? pendingMonths : p.pendingAmount))}</b></div>
+        <div class="card pk-fin-card"><span>${monthly.length ? "This Month" : "Payment Status"}</span><b>${monthly.length && cur ? st(cur.status) : `<span class="badge ${escapeHtml(p.paymentStatus)}">${escapeHtml(p.paymentStatus)}</span>`}</b></div>
+      </div>
+      ${monthly.length ? `<div class="card table-card" style="margin-bottom:18px;"><div class="pk-tab-head"><h3>Monthly Payments</h3></div>
+        <div class="table-scroll"><table class="data-table"><thead><tr><th>Month</th><th>Fee</th><th>Paid</th><th>Pending</th><th>Status</th></tr></thead><tbody>
+        ${monthly.map((m) => `<tr><td><b>${escapeHtml(mpMonthLabel(m.month))}</b></td><td>${escapeHtml(fmtMoney(m.fee))}</td>
+          <td class="amount-paid">${escapeHtml(fmtMoney(m.paid))}</td><td class="amount-pending">${escapeHtml(fmtMoney(m.pending))}</td><td>${st(m.status)}</td></tr>`).join("")}
+        </tbody></table></div></div>` : ""}
+      <div class="card table-card">
+        <div class="pk-tab-head"><h3>Payment Transactions</h3>
+          ${editable ? `<button class="btn btn-primary btn-sm" data-mp-act="add-payment"><i class="fa-solid fa-plus"></i> Add Payment</button>` : ""}</div>
+        <div class="table-scroll"><table class="data-table"><thead><tr><th>Date</th><th>For Month</th><th>Amount</th><th>Method</th><th>Reference</th><th>Added By</th>${editable ? "<th></th>" : ""}</tr></thead><tbody>
+        ${hist.map((h) => `<tr><td>${escapeHtml(fmtDate(h.date))}</td><td>${escapeHtml(mpMonthLabel(h.forMonth || (h.date || "").slice(0, 7)) || "—")}</td>
+          <td class="cell-amount amount-paid">${escapeHtml(fmtMoney(h.amount))}</td><td>${escapeHtml(h.method) || "—"}</td><td>${escapeHtml(h.reference) || "—"}</td><td>${escapeHtml(h.addedBy) || "—"}</td>
+          ${editable ? `<td class="pk-row-actions"><button class="icon-btn-sm" title="Delete" data-mp-act="delete-payment" data-id="${escapeHtml(h.id)}"><i class="fa-solid fa-trash"></i></button></td>` : ""}</tr>`).join("")}
+        </tbody></table></div>
+        ${hist.length ? "" : `<p class="muted" style="padding:16px 0 2px;">No payments recorded yet.</p>`}
+      </div>`;
+  }
+
+  async function mpLoadActivity(p) {
+    const body = $("#mpTabBody");
+    try {
+      const rows = await Api.getPackageActivity(p.id);
+      if (MP.tab !== "activity" || !MP.current || MP.current.id !== p.id) return;
+      body.innerHTML = `<div class="card table-card"><div class="pk-tab-head"><h3>Activity</h3></div>
+        <div class="table-scroll"><table class="data-table"><thead><tr><th>Activity</th><th>User</th><th>Date / Time</th><th>Action</th></tr></thead><tbody>
+        ${rows.map((a) => `<tr><td>${pkActivityText(a)}</td><td>${escapeHtml(a.user_name || "—")}</td>
+          <td>${escapeHtml(new Date(a.at).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }))}</td>
+          <td>${escapeHtml(PK_ACTION_LABEL[a.action] || a.action)}</td></tr>`).join("")}</tbody></table></div>
+        ${rows.length ? "" : `<p class="muted" style="padding:16px 0 2px;">No activity recorded for this package yet.</p>`}</div>`;
+    } catch (err) {
+      body.innerHTML = `<p class="muted">Activity load na thayu: ${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  function mpApply(updated) {
+    const i = MP.list.findIndex((x) => x.id === updated.id);
+    if (i > -1) MP.list[i] = updated;
+    MP.current = updated;
+    renderMpDetail();
+  }
+  const mpSave = (pkg, patch) => Api.updatePackage(pkg.id, { ...pkg, ...patch });
+
+  /* ------------------------------ modals ---------------------------- */
+  function openMpUpload(upload = null, kind = "post") {
+    const p = MP.current;
+    MP.editingUploadId = upload ? upload.id : null;
+    $("#mpUploadTitle").textContent = upload ? "Edit Upload" : "Log Upload";
+    $("#mpuKind").value = upload ? upload.kind : kind;
+    const names = (p.platforms || []).map((x) => x.name);
+    $("#mpuPlatform").innerHTML = pkOpts(names, upload ? upload.platform : (names.length === 1 ? names[0] : ""), "— Not specified —");
+    $("#mpuDate").value = upload ? upload.date : (MP.month === mpMonthKey() ? pkTodayStr() : MP.month + "-01");
+    $("#mpuCount").value = upload ? upload.count : 1;
+    $("#mpuNote").value = upload ? upload.note : "";
+    $("#mpUploadOverlay").hidden = false;
+  }
+
+  function openMpPlatform(name = null) {
+    const p = MP.current;
+    MP.editingPlatform = name;
+    const row = name ? (p.platforms || []).find((x) => x.name === name) : null;
+    const taken = (p.platforms || []).map((x) => x.name);
+    const options = name ? [name] : (state.platformOptions || []).filter((n) => !taken.includes(n));
+    $("#mpPlatformTitle").textContent = name ? "Edit Platform" : "Add Platform";
+    $("#mppName").innerHTML = pkOpts(options.length ? options : ["Other"], name || options[0]);
+    $("#mppName").disabled = !!name;
+    $("#mppHandle").value = row ? row.handle || "" : "";
+    $("#mppActive").value = row && !row.active ? "0" : "1";
+    $("#mpPlatformOverlay").hidden = false;
+  }
+
+  function initManagementModule() {
+    if (!$("#view-management")) return;
+    $("#mpSearch").addEventListener("input", (e) => { MP.filters.q = e.target.value; renderMpList(); });
+    $("#mpStatusChips").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-mp-status]");
+      if (!b) return;
+      MP.filters.status = b.dataset.mpStatus;
+      $$("#mpStatusChips .chip").forEach((x) => x.classList.toggle("active", x === b));
+      renderMpList();
+    });
+    $("#mpAddBtn").addEventListener("click", () => { state.addFlowTarget = "management"; openClientPickerModal(); });
+    $("#mpTableBody").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-mp-view]");
+      if (b) { MP.tab = "overview"; MP.month = ""; window.location.hash = "management/" + b.dataset.mpView; }
+    });
+
+    const closeAll = (id) => () => { $(id).hidden = true; };
+    [["#mpUploadClose", "#mpUploadOverlay"], ["#mpUploadCancel", "#mpUploadOverlay"], ["#mpPlatformClose", "#mpPlatformOverlay"],
+      ["#mpPlatformCancel", "#mpPlatformOverlay"], ["#mpTargetClose", "#mpTargetOverlay"], ["#mpTargetCancel", "#mpTargetOverlay"],
+      ["#mpPayClose", "#mpPayOverlay"], ["#mpPayCancel", "#mpPayOverlay"]].forEach(([b, o]) => $(b).addEventListener("click", closeAll(o)));
+
+    $("#mpAdClose").addEventListener("click", () => { $("#mpAdOverlay").hidden = true; });
+    $("#mpAdCancel").addEventListener("click", () => { $("#mpAdOverlay").hidden = true; });
+    $("#mpAdForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = { type: $("#mpaType").value, platform: $("#mpaPlatform").value, title: $("#mpaTitle").value.trim(),
+        linkedTo: $("#mpaLinked").value.trim(), startDate: $("#mpaStart").value, endDate: $("#mpaEnd").value,
+        reach: Number($("#mpaReach").value) || 0, clicks: Number($("#mpaClicks").value) || 0, leads: Number($("#mpaLeads").value) || 0,
+        status: $("#mpaStatus").value, note: $("#mpaNote").value.trim() };
+      if (can("payments")) { body.budget = Number($("#mpaBudget").value) || 0; body.spent = Number($("#mpaSpent").value) || 0; }
+      try {
+        const p = MP.current;
+        const updated = MP.editingAdId ? await Api.updatePackageAd(p.id, MP.editingAdId, body) : await Api.addPackageAd(p.id, body);
+        $("#mpAdOverlay").hidden = true;
+        showToast("Ad saved", "success");
+        mpApply(updated);
+      } catch (err) { showToast("Save na thayu: " + err.message, "error"); }
+    });
+
+    $("#mpUploadForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = { kind: $("#mpuKind").value, platform: $("#mpuPlatform").value, date: $("#mpuDate").value,
+        count: Number($("#mpuCount").value) || 1, note: $("#mpuNote").value.trim() };
+      try {
+        const p = MP.current;
+        const updated = MP.editingUploadId ? await Api.updatePackageUpload(p.id, MP.editingUploadId, body) : await Api.addPackageUpload(p.id, body);
+        $("#mpUploadOverlay").hidden = true;
+        showToast("Upload saved", "success");
+        mpApply(updated);
+      } catch (err) { showToast("Save na thayu: " + err.message, "error"); }
+    });
+
+    $("#mpPlatformForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const p = MP.current;
+      const row = { name: $("#mppName").value, handle: $("#mppHandle").value.trim(), active: $("#mppActive").value === "1" };
+      const rows = (p.platforms || []).map((x) => ({ ...x }));
+      const i = rows.findIndex((x) => x.name === row.name);
+      if (i > -1) rows[i] = { ...rows[i], ...row }; else rows.push({ ...row, posts: 0, reels: 0, stories: 0 });
+      try {
+        mpApply(await mpSave(p, { platforms: rows }));
+        $("#mpPlatformOverlay").hidden = true;
+        showToast("Platform saved", "success");
+      } catch (err) { showToast("Save na thayu: " + err.message, "error"); }
+    });
+
+    $("#mpTargetForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        mpApply(await mpSave(MP.current, { targets: { posts: Number($("#mptPosts").value) || 0, reels: Number($("#mptReels").value) || 0, stories: Number($("#mptStories").value) || 0 } }));
+        $("#mpTargetOverlay").hidden = true;
+        showToast("Targets saved", "success");
+      } catch (err) { showToast("Save na thayu: " + err.message, "error"); }
+    });
+
+    $("#mpPayForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const updated = await Api.addPackagePayment(MP.current.id, { date: $("#mppmDate").value, amount: Number($("#mppmAmount").value) || 0,
+          method: $("#mppmMethod").value, reference: $("#mppmRef").value.trim(), forMonth: $("#mppmMonth").value, type: "Payment" });
+        $("#mpPayOverlay").hidden = true;
+        showToast("Payment added", "success");
+        mpApply(updated);
+        state.payments = await Api.getPayments();
+      } catch (err) { showToast("Payment add na thayu: " + err.message, "error"); }
+    });
+
+    $("#mpDetailPage").addEventListener("click", async (e) => {
+      const tab = e.target.closest("[data-mp-tab]");
+      if (tab) { MP.tab = tab.dataset.mpTab; renderMpTab(); return; }
+      const row = e.target.closest("[data-mp-month]");
+      if (row) { MP.month = row.dataset.mpMonth; renderMpTab(); return; }
+      const btn = e.target.closest("[data-mp-act]");
+      if (!btn || !MP.current) return;
+      const p = MP.current;
+      const act = btn.dataset.mpAct;
+      const fail = (msg) => (err) => showToast(msg + err.message, "error");
+      if (act === "edit") {
+        state.currentClient = { clientName: p.clientName, mobile: p.clientMobile, clientId: p.clientId };
+        state.currentClientKey = p.clientId || p.clientMobile || p.clientName;
+        openManagementPackageModal(p);
+      } else if (act === "quick") {
+        const active = (p.platforms || []).filter((x) => x.active);
+        try {
+          mpApply(await Api.addPackageUpload(p.id, { kind: btn.dataset.kind, platform: active.length === 1 ? active[0].name : "", date: pkTodayStr() }));
+          showToast(`${btn.dataset.kind[0].toUpperCase() + btn.dataset.kind.slice(1)} logged for today`, "success");
+        } catch (err) { fail("Log na thayu: ")(err); }
+      } else if (act === "add-ad") openMpAd(null);
+      else if (act === "edit-ad") { const a = (p.ads || []).find((x) => x.id === btn.dataset.id); if (a) openMpAd(a); }
+      else if (act === "delete-ad") {
+        openConfirm("Delete Ad", "Aa ad record delete karvo che?", async () => {
+          try { mpApply(await Api.deletePackageAd(p.id, btn.dataset.id)); showToast("Deleted", "success"); } catch (err) { fail("Delete na thayu: ")(err); }
+        });
+      } else if (act === "add-upload") openMpUpload(null);
+      else if (act === "edit-upload") { const u = (p.uploads || []).find((x) => x.id === btn.dataset.id); if (u) openMpUpload(u); }
+      else if (act === "delete-upload") {
+        openConfirm("Delete Upload", "Aa upload record delete karvo che?", async () => {
+          try { mpApply(await Api.deletePackageUpload(p.id, btn.dataset.id)); showToast("Deleted", "success"); } catch (err) { fail("Delete na thayu: ")(err); }
+        });
+      } else if (act === "add-platform") openMpPlatform(null);
+      else if (act === "edit-platform") openMpPlatform(btn.dataset.name);
+      else if (act === "remove-platform") {
+        openConfirm("Remove Platform", `${btn.dataset.name} ne aa package mathi kadhvu che?`, async () => {
+          try { mpApply(await mpSave(p, { platforms: (p.platforms || []).filter((x) => x.name !== btn.dataset.name) })); showToast("Removed", "success"); } catch (err) { fail("Remove na thayu: ")(err); }
+        });
+      } else if (act === "targets") {
+        const t = (p.progress && p.progress.targets) || {};
+        $("#mptPosts").value = t.posts || 0; $("#mptReels").value = t.reels || 0; $("#mptStories").value = t.stories || 0;
+        $("#mpTargetOverlay").hidden = false;
+      } else if (act === "add-payment") {
+        const startKey = (p.startDate || "").slice(0, 7) || mpMonthKey();
+        const keys = mpMonthsBetween(startKey <= mpMonthKey() ? startKey : mpMonthKey(), mpMonthKey()).reverse();
+        $("#mppmMonth").innerHTML = keys.map((k) => `<option value="${k}">${escapeHtml(mpMonthLabel(k))}</option>`).join("");
+        $("#mpPayForm").reset();
+        $("#mppmMonth").value = mpMonthKey();
+        $("#mppmDate").value = pkTodayStr();
+        $("#mppmAmount").value = p.totalAmount || "";
+        $("#mpPayOverlay").hidden = false;
+      } else if (act === "delete-payment") {
+        openConfirm("Delete Payment", "Aa payment entry delete karvi che?", async () => {
+          try { mpApply(await Api.deletePackagePayment(p.id, btn.dataset.id)); state.payments = await Api.getPayments(); showToast("Payment deleted", "success"); } catch (err) { fail("Delete na thayu: ")(err); }
+        });
+      } else if (act === "delete-pkg") {
+        openConfirm("Delete Package", "Aa package ane tena badha records delete karvu che?", async () => {
+          try { await Api.deletePackage(p.id); state.payments = await Api.getPayments(); showToast("Package deleted", "success"); window.location.hash = "management"; } catch (err) { fail("Delete na thayu: ")(err); }
+        });
+      }
+    });
+  }
+
+  /* ====================== WhatsApp Bulk (wa.me) ====================== */
+  // Free semi-bulk: client select karo -> darek mate WhatsApp pre-filled message sathe khule -> tame Send dabavo.
+  const WA = {
+    templates: [], log: [], loaded: false, bound: false,
+    tplId: "", filter: "pending", search: "", selected: new Set(),
+    all: [], queue: [], qi: 0
+  };
+  const WA_DEFAULTS = [
+    { id: "WAT-pay", name: "Payment reminder", text: "Namaste {naam}, {company} taraf thi yaad apavu chu ke tamaro {amount} no payment baki che (due: {due date}). Kripa kari ne clear karjo. Aabhar!" },
+    { id: "WAT-overdue", name: "Overdue reminder", text: "Namaste {naam}, tamaro {amount} no payment {due date} thi baki che. Kripa kari ne jaldi clear karjo ane payment thay etle amne janavjo. Aabhar! - {company}" },
+    { id: "WAT-festival", name: "Festival wishes", text: "Namaste {naam}, {company} taraf thi tamne ane parivar ne tahevar ni khub khub shubhechchhao!" },
+    { id: "WAT-offer", name: "New offer", text: "Namaste {naam}, {company} ma navi offer chalu che. Vadhare vigat mate aa message no reply karo." }
+  ];
+
+  const waTpl = () => WA.templates.find((t) => t.id === WA.tplId) || WA.templates[0] || { id: "", name: "Message", text: "" };
+  const waToday = () => new Date().toISOString().slice(0, 10);
+  const waSameDay = (iso) => new Date(iso).toDateString() === new Date().toDateString();
+
+  // Any Indian-style number -> 91XXXXXXXXXX (wa.me format). Invalid -> "".
+  function waPhone(raw) {
+    let d = String(raw || "").replace(/\D/g, "");
+    if (d.startsWith("00")) d = d.slice(2);
+    if (d.length === 11 && d[0] === "0") d = d.slice(1);
+    if (d.length === 10) return /^[6-9]/.test(d) ? "91" + d : "";
+    if (d.length === 12 && d.startsWith("91")) return /^91[6-9]/.test(d) ? d : "";
+    if (d.length >= 11 && d.length <= 15 && d[0] !== "0") return d;
+    return "";
+  }
+
+  function waFill(text, c) {
+    const map = {
+      "naam": c.name || "",
+      "business": c.business || c.name || "",
+      "amount": fmtMoney(c.pending),
+      "due date": c.due ? fmtDate(c.due) : "—",
+      "company": (state.settings && state.settings.companyName) || ""
+    };
+    return String(text || "").replace(/\{\s*([a-z ]+?)\s*\}/gi, (m, k) => {
+      const v = map[k.trim().toLowerCase()];
+      return v === undefined ? m : v;
+    });
+  }
+
+  // Clients are derived from payments (same key as the Clients page).
+  function waClients() {
+    const today = waToday();
+    const map = new Map();
+    (state.payments || []).forEach((p) => {
+      const key = p.clientId || p.mobile || p.clientName;
+      if (!key) return;
+      let c = map.get(key);
+      if (!c) { c = { key, name: "", business: "", mobile: "", pending: 0, due: "" }; map.set(key, c); }
+      if (p.clientName) c.name = p.clientName;
+      if (p.businessName) c.business = p.businessName;
+      if (p.mobile) c.mobile = p.mobile;
+      const pend = Number(p.pendingAmount) || 0;
+      if (pend > 0) {
+        c.pending += pend;
+        if (p.dueDate && (!c.due || p.dueDate < c.due)) c.due = p.dueDate;
+      }
+    });
+    const out = Array.from(map.values());
+    out.forEach((c) => { c.phone = waPhone(c.mobile); c.overdue = c.pending > 0 && !!c.due && c.due < today; });
+    return out.sort((a, b) => b.pending - a.pending || (a.name || "").localeCompare(b.name || ""));
+  }
+
+  const waLogMatch = (e, c) => e.clientKey === c.key || (c.phone && e.mobile === c.phone);
+  function waLastSent(c) {
+    let last = null;
+    for (const e of WA.log) if (waLogMatch(e, c) && (!last || e.at > last.at)) last = e;
+    return last;
+  }
+  const waSentToday = (c) => WA.log.some((e) => waLogMatch(e, c) && e.templateId === WA.tplId && waSameDay(e.at));
+
+  function waVisible(all) {
+    const q = WA.search.trim().toLowerCase();
+    return all.filter((c) => {
+      if (WA.filter === "pending" && !(c.pending > 0)) return false;
+      if (WA.filter === "overdue" && !c.overdue) return false;
+      if (WA.filter === "paid" && c.pending > 0) return false;
+      if (q && !`${c.name} ${c.business} ${c.mobile}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  function renderWhatsAppView() {
+    if (!WA.loaded) { waLoad(); return; }
+    waRenderAll();
+  }
+
+  async function waLoad() {
+    try {
+      const r = await api("/api/whatsapp");
+      WA.templates = r.templates && r.templates.length ? r.templates : WA_DEFAULTS.map((t) => ({ ...t }));
+      WA.log = r.log || [];
+      WA.loaded = true;
+      if (!WA.templates.some((t) => t.id === WA.tplId)) WA.tplId = WA.templates[0].id;
+      waBind();
+      $("#waText").value = waTpl().text;
+      waRenderAll();
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  }
+
+  function waRenderAll() {
+    waRenderTemplateSelect();
+    waRenderClients();
+    waRenderPreview();
+  }
+
+  function waRenderTemplateSelect() {
+    $("#waTemplateSelect").innerHTML = WA.templates
+      .map((t) => `<option value="${escapeHtml(t.id)}"${t.id === WA.tplId ? " selected" : ""}>${escapeHtml(t.name)}</option>`)
+      .join("");
+  }
+
+  function waRenderClients() {
+    const all = waClients();
+    WA.all = all;
+    const count = {
+      pending: all.filter((c) => c.pending > 0).length,
+      overdue: all.filter((c) => c.overdue).length,
+      all: all.length,
+      paid: all.filter((c) => !(c.pending > 0)).length
+    };
+    $$("#waFilters .chip").forEach((b) => {
+      b.classList.toggle("active", b.dataset.f === WA.filter);
+      const em = b.querySelector("em");
+      if (em) em.textContent = count[b.dataset.f];
+    });
+
+    const rows = waVisible(all).map((c) => {
+      const last = waLastSent(c);
+      const today = last && waSentToday(c);
+      const canPick = !!c.phone;
+      const checked = canPick && WA.selected.has(c.key) ? " checked" : "";
+      return `<tr>
+        <td><input type="checkbox" class="wa-chk" data-key="${escapeHtml(c.key)}"${checked}${canPick ? "" : " disabled"} /></td>
+        <td><strong>${escapeHtml(c.name || "—")}</strong>${c.business ? `<small>${escapeHtml(c.business)}</small>` : ""}</td>
+        <td class="wa-num">${canPick ? "+" + c.phone : `<span class="wa-tag wa-tag-warn">Valid number nathi</span>`}</td>
+        <td class="wa-num">${c.pending > 0 ? fmtMoney(c.pending) : "—"}</td>
+        <td>${c.due ? fmtDate(c.due) : "—"}${c.overdue ? `<span class="wa-tag wa-tag-late">Overdue</span>` : ""}</td>
+        <td>${last ? fmtDate(last.at) : "—"}${today ? `<span class="wa-tag wa-tag-ok">Aaje mokalyu</span>` : ""}</td>
+      </tr>`;
+    }).join("");
+    $("#waRows").innerHTML = rows || `<tr><td colspan="6" class="wa-empty">Aa filter ma koi client nathi.</td></tr>`;
+
+    const pickable = waVisible(all).filter((c) => c.phone && !waSentToday(c));
+    $("#waSelectAll").checked = pickable.length > 0 && pickable.every((c) => WA.selected.has(c.key));
+    waUpdateSendBtn();
+  }
+
+  const waSendable = () => (WA.all || []).filter((c) => c.phone && WA.selected.has(c.key));
+
+  function waUpdateSendBtn() {
+    const n = waSendable().length;
+    $("#waStartLabel").textContent = `Send (${n})`;
+    $("#waStartBtn").disabled = n === 0;
+  }
+
+  function waRenderPreview() {
+    const all = WA.all || [];
+    const c = all.find((x) => WA.selected.has(x.key)) || waVisible(all)[0]
+      || { name: "Rahul Shah", business: "Shah Traders", pending: 5000, due: waToday() };
+    $("#waPreview").textContent = waFill($("#waText").value, c);
+    $("#waPreviewFor").textContent = c.name ? `(${c.name})` : "";
+  }
+
+  async function waPersist(okMsg) {
+    const saved = await api("/api/whatsapp/templates", { method: "PUT", body: JSON.stringify({ templates: WA.templates }) });
+    WA.templates = saved;
+    if (!WA.templates.some((t) => t.id === WA.tplId)) WA.tplId = WA.templates[0] ? WA.templates[0].id : "";
+    waRenderTemplateSelect();
+    if (okMsg) showToast(okMsg, "success");
+  }
+
+  function waBind() {
+    if (WA.bound) return;
+    WA.bound = true;
+
+    $("#waTemplateSelect").addEventListener("change", (e) => {
+      WA.tplId = e.target.value;
+      $("#waText").value = waTpl().text;
+      waRenderAll();
+    });
+    $("#waText").addEventListener("input", waRenderPreview);
+
+    $("#waVars").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-v]");
+      if (!b) return;
+      const ta = $("#waText");
+      const tok = `{${b.dataset.v}}`;
+      const s = ta.selectionStart != null ? ta.selectionStart : ta.value.length;
+      const en = ta.selectionEnd != null ? ta.selectionEnd : s;
+      ta.value = ta.value.slice(0, s) + tok + ta.value.slice(en);
+      ta.focus();
+      ta.selectionStart = ta.selectionEnd = s + tok.length;
+      waRenderPreview();
+    });
+
+    $("#waSaveTpl").addEventListener("click", async () => {
+      try {
+        waTpl().text = $("#waText").value;
+        await waPersist("Template save thayu.");
+      } catch (e) { showToast(e.message, "error"); }
+    });
+
+    $("#waNewTpl").addEventListener("click", async () => {
+      const name = $("#waNewName").value.trim();
+      if (!name) { showToast("Navo template naam lakho.", "error"); return; }
+      const t = { id: "WAT-" + Date.now().toString(36), name, text: $("#waText").value };
+      WA.templates.push(t);
+      const prev = WA.tplId;
+      WA.tplId = t.id;
+      try {
+        await waPersist("Navo template save thayu.");
+        $("#waNewName").value = "";
+        waRenderAll();
+      } catch (e) {
+        WA.templates = WA.templates.filter((x) => x.id !== t.id);
+        WA.tplId = prev;
+        waRenderTemplateSelect();
+        showToast(e.message, "error");
+      }
+    });
+
+    $("#waDelTpl").addEventListener("click", () => {
+      if (WA.templates.length <= 1) { showToast("Ochha ma ochho ek template rakhvo padse.", "error"); return; }
+      const t = waTpl();
+      openConfirm("Template delete karvu?", `"${t.name}" delete thase.`, async () => {
+        try {
+          WA.templates = WA.templates.filter((x) => x.id !== t.id);
+          WA.tplId = WA.templates[0].id;
+          await waPersist("Template delete thayu.");
+          $("#waText").value = waTpl().text;
+          waRenderAll();
+        } catch (e) {
+          showToast(e.message, "error");
+          WA.loaded = false;
+          waLoad();
+        }
+      });
+    });
+
+    $("#waSearch").addEventListener("input", (e) => { WA.search = e.target.value; waRenderClients(); });
+    $("#waFilters").addEventListener("click", (e) => {
+      const b = e.target.closest(".chip[data-f]");
+      if (!b) return;
+      WA.filter = b.dataset.f;
+      waRenderClients();
+      waRenderPreview();
+    });
+
+    $("#waSelectAll").addEventListener("change", (e) => {
+      const pickable = waVisible(WA.all).filter((c) => c.phone && !waSentToday(c));
+      pickable.forEach((c) => (e.target.checked ? WA.selected.add(c.key) : WA.selected.delete(c.key)));
+      waRenderClients();
+      waRenderPreview();
+    });
+    $("#waRows").addEventListener("change", (e) => {
+      const chk = e.target.closest(".wa-chk");
+      if (!chk) return;
+      if (chk.checked) WA.selected.add(chk.dataset.key); else WA.selected.delete(chk.dataset.key);
+      waRenderClients();
+      waRenderPreview();
+    });
+
+    $("#waStartBtn").addEventListener("click", waOpenQueue);
+    $("#waQueueClose").addEventListener("click", () => waCloseQueue(false));
+    $("#waQueueSkip").addEventListener("click", () => { WA.qi += 1; waShowQueueItem(); });
+    $("#waQueueOpen").addEventListener("click", waOnOpenClick);
+  }
+
+  /* ---- Send queue: ek-ek client, ek tap ma WhatsApp ---- */
+  function waOpenQueue() {
+    const list = waSendable();
+    if (!list.length) { showToast("Koi valid number valo client select nathi.", "error"); return; }
+    // Ek j number ne ek var j (duplicate number skip).
+    const seen = new Set();
+    WA.queue = list.filter((c) => (seen.has(c.phone) ? false : (seen.add(c.phone), true)));
+    WA.qi = 0;
+    $("#waQueueOverlay").hidden = false;
+    waShowQueueItem();
+  }
+
+  function waShowQueueItem() {
+    const total = WA.queue.length;
+    if (WA.qi >= total) { waCloseQueue(true); return; }
+    const c = WA.queue[WA.qi];
+    const msg = waFill($("#waText").value, c);
+    $("#waQueueCount").textContent = `${WA.qi + 1} / ${total}`;
+    $("#waQueueBar").style.width = `${Math.round((WA.qi / total) * 100)}%`;
+    $("#waQueueName").textContent = c.name || c.business || "Client";
+    $("#waQueueMobile").textContent = "+" + c.phone;
+    $("#waQueueMsg").textContent = msg;
+    $("#waQueueOpen").href = `https://wa.me/${c.phone}?text=${encodeURIComponent(msg)}`;
+  }
+
+  function waOnOpenClick() {
+    const c = WA.queue[WA.qi];
+    if (!c) return;
+    const t = waTpl();
+    const entry = { clientKey: c.key, name: c.name, mobile: c.phone, templateId: t.id, templateName: t.name };
+    WA.log.push({ ...entry, at: new Date().toISOString() });
+    WA.selected.delete(c.key);
+    api("/api/whatsapp/log", { method: "POST", body: JSON.stringify({ entries: [entry] }) })
+      .catch((e) => showToast("Log save na thayu: " + e.message, "error"));
+    WA.qi += 1;
+    // Link khulva do (default action), pachi navo client batavo.
+    setTimeout(waShowQueueItem, 400);
+  }
+
+  function waCloseQueue(done) {
+    $("#waQueueOverlay").hidden = true;
+    WA.queue = [];
+    WA.qi = 0;
+    if (done) showToast("Badha selected clients mate WhatsApp khuli gayu.", "success");
+    waRenderClients();
+    waRenderPreview();
+  }
+
+  /* ====================== Auto backups list ====================== */
+  const bkSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+  const BK_LABEL = { auto: "Auto (roj)", manual: "Manual", "pre-migration": "Safety copy (images move thata pehla)" };
+
+  async function renderBackupList() {
+    if (!can("backup")) return;
+    const btn = $("#backupNowBtn");
+    if (!btn.dataset.bound) {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", async () => {
+        try {
+          await api("/api/backups/run", { method: "POST" });
+          showToast("Backup save thayu.", "success");
+          renderBackupList();
+        } catch (e) { showToast(e.message, "error"); }
+      });
+    }
+    try {
+      const r = await api("/api/backups");
+      $("#backupMeta").textContent = `Database size: ${bkSize(r.dbBytes)} · Files: ${r.files.count} (${bkSize(r.files.bytes)}) · chhella 30 divas na auto backups rahe che.`;
+      $("#backupRows").innerHTML = r.backups.map((b) => `<tr>
+        <td>${escapeHtml(fmtDate(b.day))}</td>
+        <td>${escapeHtml(BK_LABEL[b.kind] || b.kind)}</td>
+        <td>${bkSize(b.size)}</td>
+        <td><a class="btn btn-outline btn-sm" href="/api/backups/${b.id}/download"><i class="fa-solid fa-download"></i> Download</a></td>
+      </tr>`).join("") || `<tr><td colspan="4" class="wa-empty">Haju koi backup nathi.</td></tr>`;
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  }
+
   /* ---- Roles: what this logged-in user may see ---- */
   const ROLE_LABEL = { owner: "Owner", manager: "Manager", sales: "Sales", finance: "Finance", editor: "Editor", designer: "Designer", shooter: "Shooter", sm: "Social media", viewer: "Viewer" };
   const TEAM_ROLES = ["manager", "sales", "finance", "editor", "designer", "shooter", "sm", "viewer"];
-  const VIEW_MODULE = { dashboard: "dashboard", calendar: "calendar", clients: "clients", leads: "leads", payments: "payments", expenses: "expenses", reports: "reports", categories: "payments", export: "reports", backup: "backup", settings: "settings", packages: "clients", work: "work", "content-production": "work" };
+  const VIEW_MODULE = { dashboard: "dashboard", calendar: "calendar", clients: "clients", leads: "leads", payments: "payments", expenses: "expenses", reports: "reports", categories: "payments", export: "reports", backup: "backup", settings: "settings", packages: "clients", management: "clients", work: "work", "content-production": "work", whatsapp: "payments" };
   const can = (m) => !!(state.me && state.me.access && state.me.access[m]);
   const viewAllowed = (v) => !VIEW_MODULE[v] || can(VIEW_MODULE[v]);
   const firstAllowedView = () => ["dashboard", "calendar", "clients", "leads", "payments", "expenses", "reports"].find(viewAllowed) || "calendar";
@@ -4533,6 +5597,7 @@
     initAddTypePicker();
     initClientPickerModal();
     initPackagesModule();
+    initManagementModule();
     initWorkModule();
 
     try {
@@ -4643,7 +5708,7 @@
     document.body.appendChild(pop);
     btn.classList.add("open");
     btn.setAttribute("aria-expanded", "true");
-    open = { sel, btn, pop, items, hl: -1 };
+    open = { sel, btn, pop, items, hl: -1, search };
 
     // position (fixed, flips upward when there is no room below)
     const r = btn.getBoundingClientRect();
@@ -4659,7 +5724,7 @@
 
     const cur = items.findIndex((it) => it.index === sel.selectedIndex);
     highlight(cur, true);
-    if (search) search.focus();
+    if (search && !window.matchMedia("(pointer: coarse)").matches) search.focus();
   }
 
   function enhance(sel) {
@@ -4734,16 +5799,8 @@
   document.addEventListener("mousedown", (e) => {
     if (open && !open.pop.contains(e.target) && !open.btn.contains(e.target)) closeList();
   }, true);
-  window.addEventListener("scroll", (e) => {
-  if (!open) return;
-
-  const modal = open.btn.closest(".modal");
-  const scrollingInsideModal = modal && modal.contains(e.target);
-
-  if (!open.pop.contains(e.target) && !scrollingInsideModal) {
-    closeList();
-  }
-}, true);
+  window.addEventListener("scroll", (e) => { if (open && !open.pop.contains(e.target) && document.activeElement !== open.search) closeList(); }, true);
+  let csLastW = window.innerWidth; window.addEventListener("resize", () => { if (window.innerWidth !== csLastW) { csLastW = window.innerWidth; closeList(); } });
 
   const scan = (root) => {
     if (root.matches && root.matches("select")) enhance(root);
