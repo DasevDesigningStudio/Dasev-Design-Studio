@@ -358,6 +358,7 @@
     if (view === "work") renderWorkView(arg);
     if (view === "content-production") renderContentProductionView();
     if (view === "whatsapp") renderWhatsAppView();
+    if (view === "backup") renderBackupList();
 
     closeSidebarMobile();
   }
@@ -5393,6 +5394,37 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     if (done) showToast("Badha selected clients mate WhatsApp khuli gayu.", "success");
     waRenderClients();
     waRenderPreview();
+  }
+
+  /* ====================== Auto backups list ====================== */
+  const bkSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+  const BK_LABEL = { auto: "Auto (roj)", manual: "Manual", "pre-migration": "Safety copy (images move thata pehla)" };
+
+  async function renderBackupList() {
+    if (!can("backup")) return;
+    const btn = $("#backupNowBtn");
+    if (!btn.dataset.bound) {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", async () => {
+        try {
+          await api("/api/backups/run", { method: "POST" });
+          showToast("Backup save thayu.", "success");
+          renderBackupList();
+        } catch (e) { showToast(e.message, "error"); }
+      });
+    }
+    try {
+      const r = await api("/api/backups");
+      $("#backupMeta").textContent = `Database size: ${bkSize(r.dbBytes)} · Files: ${r.files.count} (${bkSize(r.files.bytes)}) · chhella 30 divas na auto backups rahe che.`;
+      $("#backupRows").innerHTML = r.backups.map((b) => `<tr>
+        <td>${escapeHtml(fmtDate(b.day))}</td>
+        <td>${escapeHtml(BK_LABEL[b.kind] || b.kind)}</td>
+        <td>${bkSize(b.size)}</td>
+        <td><a class="btn btn-outline btn-sm" href="/api/backups/${b.id}/download"><i class="fa-solid fa-download"></i> Download</a></td>
+      </tr>`).join("") || `<tr><td colspan="4" class="wa-empty">Haju koi backup nathi.</td></tr>`;
+    } catch (e) {
+      showToast(e.message, "error");
+    }
   }
 
   /* ---- Roles: what this logged-in user may see ---- */

@@ -131,6 +131,8 @@ const ROUTE_RULES = [
   [/^\/packages\/[^/]+\/(works|uploads|ads)(\/|$)/, getOrElse("clients", "calendar")],
   [/^\/(one-time-jobs|packages)(\/|$)/, getOrElse("clients", "payments")],
   [/^\/whatsapp(\/|$)/, () => "payments"],
+  [/^\/files\/f_[a-f0-9]{32}$/, () => AUTH],
+  [/^\/backups(\/|$)/, () => "backup"],
   [/^\/leads(\/|$)/, () => "leads"],
   [/^\/reports(\/|$)/, () => "reports"],
   [/^\/export\//, () => "reports"],
@@ -560,6 +562,29 @@ async function initDb() {
     )
   `);
   await pool.query("CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT)");
+  // Images/files DB ni main JSON ma nahi, alag table ma (app fast rahe).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS app_files (
+      id TEXT PRIMARY KEY,
+      mime TEXT NOT NULL,
+      size INT NOT NULL,
+      data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  // Daily auto backups (last 30 days) + one-time safety copy before the files migration.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS app_backups (
+      id SERIAL PRIMARY KEY,
+      day DATE NOT NULL,
+      kind TEXT NOT NULL,
+      size INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      data JSONB NOT NULL
+    )
+  `);
+  await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS app_backups_day_kind ON app_backups (day, kind)");
+  await migrateInlineFiles();
   await applyOwnerReset();
 }
 
@@ -677,7 +702,106 @@ async function loadData() {
 
 async function saveData(data) {
   reconcileClients(data);
+  await extractInlineFiles(data, dbq());
   await dbq().query("UPDATE app_data SET data = $1 WHERE id = $2", [data, ROW_ID]);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Inline files (data:image/...;base64,...) -> app_files table            */
+/* ---------------------------------------------------------------------- */
+
+const INLINE_FILE_RE = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,/i;
+const INLINE_MIN_CHARS = 2000; // nana icons ne chhedvana nathi
+
+// Data ma koi pan jagya e moti base64 string hoy to tene app_files ma muki,
+// ane string ni jagya e "/api/files/<id>" link muke che. Same file ek j var store thay (hash).
+async function extractInlineFiles(root, client) {
+  let moved = 0;
+  async function walk(parent, key) {
+    const v = parent[key];
+    if (typeof v === "string") {
+      if (v.length > INLINE_MIN_CHARS && v.startsWith("data:")) {
+        const m = INLINE_FILE_RE.exec(v.slice(0, 120));
+        if (m) {
+          const buf = Buffer.from(v.slice(m[0].length), "base64");
+          const id = "f_" + crypto.createHash("sha256").update(buf).digest("hex").slice(0, 32);
+          await client.query(
+            "INSERT INTO app_files (id, mime, size, data) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
+            [id, m[1].toLowerCase(), buf.length, buf]
+          );
+          parent[key] = "/api/files/" + id;
+          moved++;
+        }
+      }
+    } else if (v && typeof v === "object") {
+      for (const k of Object.keys(v)) await walk(v, k);
+    }
+  }
+  await walk({ root }, "root");
+  return moved;
+}
+
+// Startup par ek var: juna data ma base64 images hoy to bahar kadhi nakho.
+async function migrateInlineFiles() {
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    const { rows } = await c.query("SELECT data FROM app_data WHERE id = $1 FOR UPDATE", [ROW_ID]);
+    if (!rows[0]) { await c.query("ROLLBACK"); return; }
+    const raw = rows[0].data;
+    const json = JSON.stringify(raw);
+    console.log(`app_data size: ${Math.round(json.length / 1024)} KB`);
+    if (json.indexOf('"data:') === -1) { await c.query("ROLLBACK"); return; }
+    // Safety: images sathe nu original backup ma rakho (delete nahi thatu).
+    await c.query(
+      "INSERT INTO app_backups (day, kind, size, data) VALUES (CURRENT_DATE, 'pre-migration', $1, $2) ON CONFLICT (day, kind) DO NOTHING",
+      [json.length, raw]
+    );
+    const moved = await extractInlineFiles(raw, c);
+    if (moved > 0) await c.query("UPDATE app_data SET data = $1 WHERE id = $2", [raw, ROW_ID]);
+    await c.query("COMMIT");
+    console.log(`Moved ${moved} inline file(s) out of app_data; size now ~${Math.round(JSON.stringify(raw).length / 1024)} KB.`);
+  } catch (e) {
+    try { await c.query("ROLLBACK"); } catch (_) {}
+    console.error("migrateInlineFiles failed (data unchanged):", e.message);
+  } finally {
+    c.release();
+  }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Backups                                                                */
+/* ---------------------------------------------------------------------- */
+
+const istDay = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+
+// auto: roj no pehlo backup j rakho (bad edit pachi e divas no saacho copy bache).
+// manual: aaj no manual backup navo thai jay.
+async function runBackup(kind, client = pool) {
+  const onConflict = kind === "auto"
+    ? "DO NOTHING"
+    : "DO UPDATE SET data = EXCLUDED.data, size = EXCLUDED.size, created_at = now()";
+  await client.query(
+    `INSERT INTO app_backups (day, kind, size, data)
+       SELECT $1::date, $2, octet_length(data::text), data FROM app_data WHERE id = $3
+     ON CONFLICT (day, kind) ${onConflict}`,
+    [istDay(), kind, ROW_ID]
+  );
+  if (kind === "auto") {
+    await client.query(
+      "DELETE FROM app_backups WHERE kind = 'auto' AND id NOT IN (SELECT id FROM app_backups WHERE kind = 'auto' ORDER BY day DESC LIMIT 30)"
+    );
+  }
+}
+
+let backupTimer = null;
+function startBackupScheduler() {
+  const tick = () => runBackup("auto").catch((e) => console.error("Auto backup failed:", e.message));
+  tick();
+  if (!backupTimer) {
+    backupTimer = setInterval(tick, 60 * 60 * 1000);
+    if (backupTimer.unref) backupTimer.unref();
+  }
 }
 
 function nextPaymentId(payments) {
@@ -1799,7 +1923,7 @@ const ENTITY_LABEL = {
   payments: "payment", expenses: "expense", leads: "lead", "one-time-jobs": "one-time job",
   packages: "package", "calendar-events": "calendar event", categories: "category",
   "lead-sources": "lead source", "expense-categories": "expense category",
-  clients: "client", "festival-orders": "festival order", "client-profiles": "client profile", settings: "settings", restore: "backup", whatsapp: "WhatsApp"
+  clients: "client", "festival-orders": "festival order", "client-profiles": "client profile", settings: "settings", restore: "backup", whatsapp: "WhatsApp", backups: "backup"
 };
 const LIST_OF = {
   payments: "payments", expenses: "expenses", leads: "leads", "one-time-jobs": "oneTimeJobs",
@@ -3419,6 +3543,64 @@ app.post("/api/whatsapp/log", async (req, res) => {
   }
 });
 
+/* ---------------------------------------------------------------------- */
+/* Stored files + auto backups                                            */
+/* ---------------------------------------------------------------------- */
+
+const SAFE_INLINE_MIME = /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/;
+
+app.get("/api/files/:id", async (req, res) => {
+  try {
+    const { rows } = await dbq().query("SELECT mime, data FROM app_files WHERE id = $1", [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: "File malyi nahi." });
+    const inline = SAFE_INLINE_MIME.test(rows[0].mime);
+    res.setHeader("Content-Type", inline ? rows[0].mime : "application/octet-stream");
+    if (!inline) res.setHeader("Content-Disposition", "attachment");
+    res.setHeader("Cache-Control", "private, max-age=31536000, immutable"); // id = content hash
+    res.send(rows[0].data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/backups", async (req, res) => {
+  try {
+    const list = await dbq().query("SELECT id, day::text AS day, kind, size, created_at FROM app_backups ORDER BY day DESC, kind LIMIT 60");
+    const size = await dbq().query("SELECT octet_length(data::text) AS bytes FROM app_data WHERE id = $1", [ROW_ID]);
+    const files = await dbq().query("SELECT count(*)::int AS n, COALESCE(sum(size), 0)::bigint AS bytes FROM app_files");
+    res.json({
+      backups: list.rows,
+      dbBytes: Number(size.rows[0] ? size.rows[0].bytes : 0),
+      files: { count: files.rows[0].n, bytes: Number(files.rows[0].bytes) }
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/backups/run", async (req, res) => {
+  try {
+    await runBackup("manual", dbq());
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/backups/:id/download", async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: "Backup id sacho nathi." });
+    const { rows } = await dbq().query("SELECT day::text AS day, kind, data FROM app_backups WHERE id = $1", [id]);
+    if (!rows[0]) return res.status(404).json({ error: "Backup malyo nahi." });
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Content-Disposition", `attachment; filename="agencyos-${rows[0].kind}-${rows[0].day}.json"`);
+    res.send(JSON.stringify(rows[0].data, null, 2));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get("/api/settings", async (req, res) => {
   const data = await loadData();
   res.json(data.settings);
@@ -3595,6 +3777,7 @@ function connectDb(attempt = 1) {
       dbReady = true;
       dbLastError = null;
       console.log("Database connected.");
+      startBackupScheduler();
     })
     .catch((err) => {
       dbReady = false;

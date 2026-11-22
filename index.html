@@ -1113,7 +1113,7 @@
       <div class="view-header">
         <div>
           <h1>Backup &amp; Restore</h1>
-          <p class="view-subtitle">Keep your agency data safe. Backups are full copies of data.json.</p>
+          <p class="view-subtitle">Keep your agency data safe. Roj ek backup automatic save thay che.</p>
         </div>
       </div>
 
@@ -1130,6 +1130,22 @@
           <p>Upload a previously downloaded backup file to restore your data.</p>
           <input type="file" id="restoreFileInput" accept="application/json" hidden />
           <button class="btn btn-outline" id="restoreBtn">Upload &amp; Restore</button>
+        </div>
+      </div>
+
+      <div class="card table-card" id="autoBackupCard" style="margin-top:18px">
+        <div class="card-head">
+          <div>
+            <h3>Auto backups</h3>
+            <p class="view-subtitle" id="backupMeta"></p>
+          </div>
+          <button class="btn btn-primary btn-sm" id="backupNowBtn"><i class="fa-solid fa-rotate"></i> Backup now</button>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>Date</th><th>Type</th><th>Size</th><th></th></tr></thead>
+            <tbody id="backupRows"></tbody>
+          </table>
         </div>
       </div>
     </section>
