@@ -130,6 +130,7 @@ const ROUTE_RULES = [
   // Posts/Reels/Stories work records: creative team + sales + manager can edit (no money access needed)
   [/^\/packages\/[^/]+\/(works|uploads|ads)(\/|$)/, getOrElse("clients", "calendar")],
   [/^\/(one-time-jobs|packages)(\/|$)/, getOrElse("clients", "payments")],
+  [/^\/whatsapp(\/|$)/, () => "payments"],
   [/^\/leads(\/|$)/, () => "leads"],
   [/^\/reports(\/|$)/, () => "reports"],
   [/^\/export\//, () => "reports"],
@@ -620,7 +621,8 @@ const DEFAULT_DATA = {
   calendarEvents: [],        // manual calendar events
   clientIds: {},             // keyed by mobile (or clientName fallback) -> permanent ID, e.g. "CLI-000124"
   platformOptions: ["Instagram", "Facebook", "YouTube", "LinkedIn", "Twitter/X", "Pinterest", "Other"],
-  contentProduction: [], shoots: [], designs: [], socialMediaPosts: [], monthlyCycles: [], festivalOrders: []
+  contentProduction: [], shoots: [], designs: [], socialMediaPosts: [], monthlyCycles: [], festivalOrders: [],
+  waTemplates: [], waLog: []
 };
 
 const dbq = () => (dbContext.getStore() || {}).client || pool;
@@ -652,7 +654,9 @@ async function loadData() {
     designs: Array.isArray(raw.designs) ? raw.designs : [],
     socialMediaPosts: Array.isArray(raw.socialMediaPosts) ? raw.socialMediaPosts : [],
     monthlyCycles: Array.isArray(raw.monthlyCycles) ? raw.monthlyCycles : [],
-    festivalOrders: Array.isArray(raw.festivalOrders) ? raw.festivalOrders : []
+    festivalOrders: Array.isArray(raw.festivalOrders) ? raw.festivalOrders : [],
+    waTemplates: Array.isArray(raw.waTemplates) ? raw.waTemplates : [],
+    waLog: Array.isArray(raw.waLog) ? raw.waLog : []
   };
 
   // One-time migration: make sure the "Nasto" expense category exists on
@@ -1795,7 +1799,7 @@ const ENTITY_LABEL = {
   payments: "payment", expenses: "expense", leads: "lead", "one-time-jobs": "one-time job",
   packages: "package", "calendar-events": "calendar event", categories: "category",
   "lead-sources": "lead source", "expense-categories": "expense category",
-  clients: "client", "festival-orders": "festival order", "client-profiles": "client profile", settings: "settings", restore: "backup"
+  clients: "client", "festival-orders": "festival order", "client-profiles": "client profile", settings: "settings", restore: "backup", whatsapp: "WhatsApp"
 };
 const LIST_OF = {
   payments: "payments", expenses: "expenses", leads: "leads", "one-time-jobs": "oneTimeJobs",
@@ -1892,6 +1896,13 @@ function buildActivity(req, res, before, relPath) {
       });
       return { action: "update", entity: "package", entityId: id, summary: "Package updated", details: Object.keys(ch).length ? { changes: ch } : null };
     }
+  }
+
+  if (key === "whatsapp") {
+    if (id === "templates") return { action: "update", entity: "WhatsApp", entityId: null, summary: "WhatsApp templates updated", details: null };
+    const ents = req.body && Array.isArray(req.body.entries) ? req.body.entries : [];
+    const e0 = ents[0] || {};
+    return { action: "whatsapp_send", entity: "WhatsApp", entityId: null, summary: `WhatsApp opened for ${e0.name || "client"} (${e0.templateName || "message"})${ents.length > 1 ? " +" + (ents.length - 1) + " more" : ""}`, details: null };
   }
 
   if (key === "festival-orders") {
@@ -3345,6 +3356,69 @@ app.post("/api/expense-categories", async (req, res) => {
 /* Settings                                                               */
 /* ---------------------------------------------------------------------- */
 
+/* ---------------------------------------------------------------------- */
+/* WhatsApp bulk (wa.me): message templates + "kone mokalyu" log          */
+/* ---------------------------------------------------------------------- */
+
+const WA_MAX_TEMPLATES = 30;
+const WA_LOG_KEEP = 3000;
+
+app.get("/api/whatsapp", async (req, res) => {
+  const data = await loadData();
+  res.json({ templates: data.waTemplates, log: data.waLog.slice(-1000) });
+});
+
+app.put("/api/whatsapp/templates", async (req, res) => {
+  try {
+    const list = Array.isArray(req.body && req.body.templates) ? req.body.templates : null;
+    if (!list) return res.status(400).json({ error: "Templates ni list joie." });
+    if (list.length > WA_MAX_TEMPLATES) return res.status(400).json({ error: `Vadhaare ma vadhaare ${WA_MAX_TEMPLATES} templates.` });
+    const seen = new Set();
+    const clean = [];
+    for (const t of list) {
+      const name = cleanText(t && t.name).slice(0, 60);
+      const text = String((t && t.text) || "").slice(0, 1000);
+      if (!name || !text.trim()) return res.status(400).json({ error: "Darek template ma naam ane message joie." });
+      let id = cleanText(t.id).slice(0, 40);
+      if (!id || seen.has(id)) id = "WAT-" + crypto.randomBytes(4).toString("hex");
+      seen.add(id);
+      clean.push({ id, name, text });
+    }
+    const data = await loadData();
+    data.waTemplates = clean;
+    await saveData(data);
+    res.json(clean);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/whatsapp/log", async (req, res) => {
+  try {
+    const entries = Array.isArray(req.body && req.body.entries) ? req.body.entries.slice(0, 200) : [];
+    if (!entries.length) return res.status(400).json({ error: "Entries joie." });
+    const data = await loadData();
+    const at = new Date().toISOString();
+    entries.forEach((e) => {
+      data.waLog.push({
+        id: "WAL-" + crypto.randomBytes(4).toString("hex"),
+        at,
+        by: req.user.name,
+        clientKey: cleanText(e && e.clientKey).slice(0, 120),
+        name: cleanText(e && e.name).slice(0, 120),
+        mobile: cleanText(e && e.mobile).slice(0, 20),
+        templateId: cleanText(e && e.templateId).slice(0, 40),
+        templateName: cleanText(e && e.templateName).slice(0, 60)
+      });
+    });
+    if (data.waLog.length > WA_LOG_KEEP) data.waLog = data.waLog.slice(-WA_LOG_KEEP);
+    await saveData(data);
+    res.json({ ok: true, count: entries.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get("/api/settings", async (req, res) => {
   const data = await loadData();
   res.json(data.settings);
@@ -3479,7 +3553,15 @@ app.post("/api/restore", upload.single("backupFile"), reenterDb, async (req, res
       clientProfiles: parsed.clientProfiles && typeof parsed.clientProfiles === "object" ? parsed.clientProfiles : {},
       clientIds: parsed.clientIds && typeof parsed.clientIds === "object" ? parsed.clientIds : {},
       calendarEvents: Array.isArray(parsed.calendarEvents) ? parsed.calendarEvents : [],
-      platformOptions: Array.isArray(parsed.platformOptions) ? parsed.platformOptions : [...DEFAULT_DATA.platformOptions]
+      platformOptions: Array.isArray(parsed.platformOptions) ? parsed.platformOptions : [...DEFAULT_DATA.platformOptions],
+      contentProduction: Array.isArray(parsed.contentProduction) ? parsed.contentProduction : [],
+      shoots: Array.isArray(parsed.shoots) ? parsed.shoots : [],
+      designs: Array.isArray(parsed.designs) ? parsed.designs : [],
+      socialMediaPosts: Array.isArray(parsed.socialMediaPosts) ? parsed.socialMediaPosts : [],
+      monthlyCycles: Array.isArray(parsed.monthlyCycles) ? parsed.monthlyCycles : [],
+      festivalOrders: Array.isArray(parsed.festivalOrders) ? parsed.festivalOrders : [],
+      waTemplates: Array.isArray(parsed.waTemplates) ? parsed.waTemplates : [],
+      waLog: Array.isArray(parsed.waLog) ? parsed.waLog : []
     };
     await saveData(restored);
     res.json({ success: true, message: "Backup restored successfully" });

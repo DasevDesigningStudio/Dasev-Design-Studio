@@ -1543,3 +1543,41 @@ body { overflow-x: hidden; max-width: 100vw; }
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .form-grid .full { grid-column: auto; }
 }
+
+/* ===== WhatsApp Bulk ===== */
+.wa-layout { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 18px; align-items: start; }
+.wa-compose, .wa-clients { padding: 20px; }
+.wa-label { display: block; font-size: 12px; font-weight: 700; color: var(--text-muted); margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+.wa-compose select, .wa-compose textarea, .wa-compose input[type="text"] {
+  width: 100%; padding: 10px 12px; border: 1.5px solid var(--border); border-radius: var(--radius-md);
+  background: var(--card); color: var(--text); font: inherit; font-size: 14px;
+}
+.wa-compose textarea { resize: vertical; min-height: 140px; line-height: 1.5; }
+.wa-vars { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.wa-vars button {
+  border: 1px dashed var(--accent); background: var(--accent-light); color: var(--accent-dark);
+  border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.wa-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.wa-newrow { display: flex; gap: 8px; margin-top: 10px; }
+.wa-newrow input { flex: 1; min-width: 0; }
+.wa-preview { margin-top: 16px; padding: 14px; border-radius: var(--radius-md); background: var(--success-bg); border: 1px solid var(--border); }
+.wa-preview h4 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin-bottom: 8px; }
+.wa-preview-text { white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.5; }
+.wa-table td small { display: block; color: var(--text-muted); font-size: 12px; }
+.wa-table .wa-num { font-family: var(--font-mono); white-space: nowrap; }
+.wa-empty { text-align: center; color: var(--text-muted); padding: 24px 0; }
+.wa-hint { margin-top: 12px; font-size: 12px; color: var(--text-muted); }
+.wa-tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-left: 6px; }
+.wa-tag-ok { background: var(--success-bg); color: var(--success); }
+.wa-tag-late { background: var(--danger-bg); color: var(--danger); }
+.wa-tag-warn { background: var(--warning-bg); color: var(--warning); margin-left: 0; }
+.chip em { font-style: normal; opacity: .75; margin-left: 4px; }
+.wa-queue { max-width: 460px; }
+.wa-queue-progress { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.wa-queue-bar { flex: 1; height: 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); overflow: hidden; }
+.wa-queue-bar span { display: block; height: 100%; width: 0; background: var(--success); transition: width .25s var(--ease); }
+.wa-queue-client { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+.wa-queue-client span { color: var(--text-muted); font-size: 13px; font-family: var(--font-mono); }
+.wa-queue-msg { white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.55; padding: 14px; border-radius: var(--radius-md); background: var(--success-bg); border: 1px solid var(--border); max-height: 40vh; overflow-y: auto; }
+@media (max-width: 960px) { .wa-layout { grid-template-columns: 1fr; } }

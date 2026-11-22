@@ -357,6 +357,7 @@
     if (view === "calendar") renderCalendarView();
     if (view === "work") renderWorkView(arg);
     if (view === "content-production") renderContentProductionView();
+    if (view === "whatsapp") renderWhatsAppView();
 
     closeSidebarMobile();
   }
@@ -5072,10 +5073,332 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     });
   }
 
+  /* ====================== WhatsApp Bulk (wa.me) ====================== */
+  // Free semi-bulk: client select karo -> darek mate WhatsApp pre-filled message sathe khule -> tame Send dabavo.
+  const WA = {
+    templates: [], log: [], loaded: false, bound: false,
+    tplId: "", filter: "pending", search: "", selected: new Set(),
+    all: [], queue: [], qi: 0
+  };
+  const WA_DEFAULTS = [
+    { id: "WAT-pay", name: "Payment reminder", text: "Namaste {naam}, {company} taraf thi yaad apavu chu ke tamaro {amount} no payment baki che (due: {due date}). Kripa kari ne clear karjo. Aabhar!" },
+    { id: "WAT-overdue", name: "Overdue reminder", text: "Namaste {naam}, tamaro {amount} no payment {due date} thi baki che. Kripa kari ne jaldi clear karjo ane payment thay etle amne janavjo. Aabhar! - {company}" },
+    { id: "WAT-festival", name: "Festival wishes", text: "Namaste {naam}, {company} taraf thi tamne ane parivar ne tahevar ni khub khub shubhechchhao!" },
+    { id: "WAT-offer", name: "New offer", text: "Namaste {naam}, {company} ma navi offer chalu che. Vadhare vigat mate aa message no reply karo." }
+  ];
+
+  const waTpl = () => WA.templates.find((t) => t.id === WA.tplId) || WA.templates[0] || { id: "", name: "Message", text: "" };
+  const waToday = () => new Date().toISOString().slice(0, 10);
+  const waSameDay = (iso) => new Date(iso).toDateString() === new Date().toDateString();
+
+  // Any Indian-style number -> 91XXXXXXXXXX (wa.me format). Invalid -> "".
+  function waPhone(raw) {
+    let d = String(raw || "").replace(/\D/g, "");
+    if (d.startsWith("00")) d = d.slice(2);
+    if (d.length === 11 && d[0] === "0") d = d.slice(1);
+    if (d.length === 10) return /^[6-9]/.test(d) ? "91" + d : "";
+    if (d.length === 12 && d.startsWith("91")) return /^91[6-9]/.test(d) ? d : "";
+    if (d.length >= 11 && d.length <= 15 && d[0] !== "0") return d;
+    return "";
+  }
+
+  function waFill(text, c) {
+    const map = {
+      "naam": c.name || "",
+      "business": c.business || c.name || "",
+      "amount": fmtMoney(c.pending),
+      "due date": c.due ? fmtDate(c.due) : "—",
+      "company": (state.settings && state.settings.companyName) || ""
+    };
+    return String(text || "").replace(/\{\s*([a-z ]+?)\s*\}/gi, (m, k) => {
+      const v = map[k.trim().toLowerCase()];
+      return v === undefined ? m : v;
+    });
+  }
+
+  // Clients are derived from payments (same key as the Clients page).
+  function waClients() {
+    const today = waToday();
+    const map = new Map();
+    (state.payments || []).forEach((p) => {
+      const key = p.clientId || p.mobile || p.clientName;
+      if (!key) return;
+      let c = map.get(key);
+      if (!c) { c = { key, name: "", business: "", mobile: "", pending: 0, due: "" }; map.set(key, c); }
+      if (p.clientName) c.name = p.clientName;
+      if (p.businessName) c.business = p.businessName;
+      if (p.mobile) c.mobile = p.mobile;
+      const pend = Number(p.pendingAmount) || 0;
+      if (pend > 0) {
+        c.pending += pend;
+        if (p.dueDate && (!c.due || p.dueDate < c.due)) c.due = p.dueDate;
+      }
+    });
+    const out = Array.from(map.values());
+    out.forEach((c) => { c.phone = waPhone(c.mobile); c.overdue = c.pending > 0 && !!c.due && c.due < today; });
+    return out.sort((a, b) => b.pending - a.pending || (a.name || "").localeCompare(b.name || ""));
+  }
+
+  const waLogMatch = (e, c) => e.clientKey === c.key || (c.phone && e.mobile === c.phone);
+  function waLastSent(c) {
+    let last = null;
+    for (const e of WA.log) if (waLogMatch(e, c) && (!last || e.at > last.at)) last = e;
+    return last;
+  }
+  const waSentToday = (c) => WA.log.some((e) => waLogMatch(e, c) && e.templateId === WA.tplId && waSameDay(e.at));
+
+  function waVisible(all) {
+    const q = WA.search.trim().toLowerCase();
+    return all.filter((c) => {
+      if (WA.filter === "pending" && !(c.pending > 0)) return false;
+      if (WA.filter === "overdue" && !c.overdue) return false;
+      if (WA.filter === "paid" && c.pending > 0) return false;
+      if (q && !`${c.name} ${c.business} ${c.mobile}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  function renderWhatsAppView() {
+    if (!WA.loaded) { waLoad(); return; }
+    waRenderAll();
+  }
+
+  async function waLoad() {
+    try {
+      const r = await api("/api/whatsapp");
+      WA.templates = r.templates && r.templates.length ? r.templates : WA_DEFAULTS.map((t) => ({ ...t }));
+      WA.log = r.log || [];
+      WA.loaded = true;
+      if (!WA.templates.some((t) => t.id === WA.tplId)) WA.tplId = WA.templates[0].id;
+      waBind();
+      $("#waText").value = waTpl().text;
+      waRenderAll();
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  }
+
+  function waRenderAll() {
+    waRenderTemplateSelect();
+    waRenderClients();
+    waRenderPreview();
+  }
+
+  function waRenderTemplateSelect() {
+    $("#waTemplateSelect").innerHTML = WA.templates
+      .map((t) => `<option value="${escapeHtml(t.id)}"${t.id === WA.tplId ? " selected" : ""}>${escapeHtml(t.name)}</option>`)
+      .join("");
+  }
+
+  function waRenderClients() {
+    const all = waClients();
+    WA.all = all;
+    const count = {
+      pending: all.filter((c) => c.pending > 0).length,
+      overdue: all.filter((c) => c.overdue).length,
+      all: all.length,
+      paid: all.filter((c) => !(c.pending > 0)).length
+    };
+    $$("#waFilters .chip").forEach((b) => {
+      b.classList.toggle("active", b.dataset.f === WA.filter);
+      const em = b.querySelector("em");
+      if (em) em.textContent = count[b.dataset.f];
+    });
+
+    const rows = waVisible(all).map((c) => {
+      const last = waLastSent(c);
+      const today = last && waSentToday(c);
+      const canPick = !!c.phone;
+      const checked = canPick && WA.selected.has(c.key) ? " checked" : "";
+      return `<tr>
+        <td><input type="checkbox" class="wa-chk" data-key="${escapeHtml(c.key)}"${checked}${canPick ? "" : " disabled"} /></td>
+        <td><strong>${escapeHtml(c.name || "—")}</strong>${c.business ? `<small>${escapeHtml(c.business)}</small>` : ""}</td>
+        <td class="wa-num">${canPick ? "+" + c.phone : `<span class="wa-tag wa-tag-warn">Valid number nathi</span>`}</td>
+        <td class="wa-num">${c.pending > 0 ? fmtMoney(c.pending) : "—"}</td>
+        <td>${c.due ? fmtDate(c.due) : "—"}${c.overdue ? `<span class="wa-tag wa-tag-late">Overdue</span>` : ""}</td>
+        <td>${last ? fmtDate(last.at) : "—"}${today ? `<span class="wa-tag wa-tag-ok">Aaje mokalyu</span>` : ""}</td>
+      </tr>`;
+    }).join("");
+    $("#waRows").innerHTML = rows || `<tr><td colspan="6" class="wa-empty">Aa filter ma koi client nathi.</td></tr>`;
+
+    const pickable = waVisible(all).filter((c) => c.phone && !waSentToday(c));
+    $("#waSelectAll").checked = pickable.length > 0 && pickable.every((c) => WA.selected.has(c.key));
+    waUpdateSendBtn();
+  }
+
+  const waSendable = () => (WA.all || []).filter((c) => c.phone && WA.selected.has(c.key));
+
+  function waUpdateSendBtn() {
+    const n = waSendable().length;
+    $("#waStartLabel").textContent = `Send (${n})`;
+    $("#waStartBtn").disabled = n === 0;
+  }
+
+  function waRenderPreview() {
+    const all = WA.all || [];
+    const c = all.find((x) => WA.selected.has(x.key)) || waVisible(all)[0]
+      || { name: "Rahul Shah", business: "Shah Traders", pending: 5000, due: waToday() };
+    $("#waPreview").textContent = waFill($("#waText").value, c);
+    $("#waPreviewFor").textContent = c.name ? `(${c.name})` : "";
+  }
+
+  async function waPersist(okMsg) {
+    const saved = await api("/api/whatsapp/templates", { method: "PUT", body: JSON.stringify({ templates: WA.templates }) });
+    WA.templates = saved;
+    if (!WA.templates.some((t) => t.id === WA.tplId)) WA.tplId = WA.templates[0] ? WA.templates[0].id : "";
+    waRenderTemplateSelect();
+    if (okMsg) showToast(okMsg, "success");
+  }
+
+  function waBind() {
+    if (WA.bound) return;
+    WA.bound = true;
+
+    $("#waTemplateSelect").addEventListener("change", (e) => {
+      WA.tplId = e.target.value;
+      $("#waText").value = waTpl().text;
+      waRenderAll();
+    });
+    $("#waText").addEventListener("input", waRenderPreview);
+
+    $("#waVars").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-v]");
+      if (!b) return;
+      const ta = $("#waText");
+      const tok = `{${b.dataset.v}}`;
+      const s = ta.selectionStart != null ? ta.selectionStart : ta.value.length;
+      const en = ta.selectionEnd != null ? ta.selectionEnd : s;
+      ta.value = ta.value.slice(0, s) + tok + ta.value.slice(en);
+      ta.focus();
+      ta.selectionStart = ta.selectionEnd = s + tok.length;
+      waRenderPreview();
+    });
+
+    $("#waSaveTpl").addEventListener("click", async () => {
+      try {
+        waTpl().text = $("#waText").value;
+        await waPersist("Template save thayu.");
+      } catch (e) { showToast(e.message, "error"); }
+    });
+
+    $("#waNewTpl").addEventListener("click", async () => {
+      const name = $("#waNewName").value.trim();
+      if (!name) { showToast("Navo template naam lakho.", "error"); return; }
+      const t = { id: "WAT-" + Date.now().toString(36), name, text: $("#waText").value };
+      WA.templates.push(t);
+      const prev = WA.tplId;
+      WA.tplId = t.id;
+      try {
+        await waPersist("Navo template save thayu.");
+        $("#waNewName").value = "";
+        waRenderAll();
+      } catch (e) {
+        WA.templates = WA.templates.filter((x) => x.id !== t.id);
+        WA.tplId = prev;
+        waRenderTemplateSelect();
+        showToast(e.message, "error");
+      }
+    });
+
+    $("#waDelTpl").addEventListener("click", () => {
+      if (WA.templates.length <= 1) { showToast("Ochha ma ochho ek template rakhvo padse.", "error"); return; }
+      const t = waTpl();
+      openConfirm("Template delete karvu?", `"${t.name}" delete thase.`, async () => {
+        try {
+          WA.templates = WA.templates.filter((x) => x.id !== t.id);
+          WA.tplId = WA.templates[0].id;
+          await waPersist("Template delete thayu.");
+          $("#waText").value = waTpl().text;
+          waRenderAll();
+        } catch (e) {
+          showToast(e.message, "error");
+          WA.loaded = false;
+          waLoad();
+        }
+      });
+    });
+
+    $("#waSearch").addEventListener("input", (e) => { WA.search = e.target.value; waRenderClients(); });
+    $("#waFilters").addEventListener("click", (e) => {
+      const b = e.target.closest(".chip[data-f]");
+      if (!b) return;
+      WA.filter = b.dataset.f;
+      waRenderClients();
+      waRenderPreview();
+    });
+
+    $("#waSelectAll").addEventListener("change", (e) => {
+      const pickable = waVisible(WA.all).filter((c) => c.phone && !waSentToday(c));
+      pickable.forEach((c) => (e.target.checked ? WA.selected.add(c.key) : WA.selected.delete(c.key)));
+      waRenderClients();
+      waRenderPreview();
+    });
+    $("#waRows").addEventListener("change", (e) => {
+      const chk = e.target.closest(".wa-chk");
+      if (!chk) return;
+      if (chk.checked) WA.selected.add(chk.dataset.key); else WA.selected.delete(chk.dataset.key);
+      waRenderClients();
+      waRenderPreview();
+    });
+
+    $("#waStartBtn").addEventListener("click", waOpenQueue);
+    $("#waQueueClose").addEventListener("click", () => waCloseQueue(false));
+    $("#waQueueSkip").addEventListener("click", () => { WA.qi += 1; waShowQueueItem(); });
+    $("#waQueueOpen").addEventListener("click", waOnOpenClick);
+  }
+
+  /* ---- Send queue: ek-ek client, ek tap ma WhatsApp ---- */
+  function waOpenQueue() {
+    const list = waSendable();
+    if (!list.length) { showToast("Koi valid number valo client select nathi.", "error"); return; }
+    // Ek j number ne ek var j (duplicate number skip).
+    const seen = new Set();
+    WA.queue = list.filter((c) => (seen.has(c.phone) ? false : (seen.add(c.phone), true)));
+    WA.qi = 0;
+    $("#waQueueOverlay").hidden = false;
+    waShowQueueItem();
+  }
+
+  function waShowQueueItem() {
+    const total = WA.queue.length;
+    if (WA.qi >= total) { waCloseQueue(true); return; }
+    const c = WA.queue[WA.qi];
+    const msg = waFill($("#waText").value, c);
+    $("#waQueueCount").textContent = `${WA.qi + 1} / ${total}`;
+    $("#waQueueBar").style.width = `${Math.round((WA.qi / total) * 100)}%`;
+    $("#waQueueName").textContent = c.name || c.business || "Client";
+    $("#waQueueMobile").textContent = "+" + c.phone;
+    $("#waQueueMsg").textContent = msg;
+    $("#waQueueOpen").href = `https://wa.me/${c.phone}?text=${encodeURIComponent(msg)}`;
+  }
+
+  function waOnOpenClick() {
+    const c = WA.queue[WA.qi];
+    if (!c) return;
+    const t = waTpl();
+    const entry = { clientKey: c.key, name: c.name, mobile: c.phone, templateId: t.id, templateName: t.name };
+    WA.log.push({ ...entry, at: new Date().toISOString() });
+    WA.selected.delete(c.key);
+    api("/api/whatsapp/log", { method: "POST", body: JSON.stringify({ entries: [entry] }) })
+      .catch((e) => showToast("Log save na thayu: " + e.message, "error"));
+    WA.qi += 1;
+    // Link khulva do (default action), pachi navo client batavo.
+    setTimeout(waShowQueueItem, 400);
+  }
+
+  function waCloseQueue(done) {
+    $("#waQueueOverlay").hidden = true;
+    WA.queue = [];
+    WA.qi = 0;
+    if (done) showToast("Badha selected clients mate WhatsApp khuli gayu.", "success");
+    waRenderClients();
+    waRenderPreview();
+  }
+
   /* ---- Roles: what this logged-in user may see ---- */
   const ROLE_LABEL = { owner: "Owner", manager: "Manager", sales: "Sales", finance: "Finance", editor: "Editor", designer: "Designer", shooter: "Shooter", sm: "Social media", viewer: "Viewer" };
   const TEAM_ROLES = ["manager", "sales", "finance", "editor", "designer", "shooter", "sm", "viewer"];
-  const VIEW_MODULE = { dashboard: "dashboard", calendar: "calendar", clients: "clients", leads: "leads", payments: "payments", expenses: "expenses", reports: "reports", categories: "payments", export: "reports", backup: "backup", settings: "settings", packages: "clients", management: "clients", work: "work", "content-production": "work" };
+  const VIEW_MODULE = { dashboard: "dashboard", calendar: "calendar", clients: "clients", leads: "leads", payments: "payments", expenses: "expenses", reports: "reports", categories: "payments", export: "reports", backup: "backup", settings: "settings", packages: "clients", management: "clients", work: "work", "content-production": "work", whatsapp: "payments" };
   const can = (m) => !!(state.me && state.me.access && state.me.access[m]);
   const viewAllowed = (v) => !VIEW_MODULE[v] || can(VIEW_MODULE[v]);
   const firstAllowedView = () => ["dashboard", "calendar", "clients", "leads", "payments", "expenses", "reports"].find(viewAllowed) || "calendar";
