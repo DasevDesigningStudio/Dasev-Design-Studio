@@ -358,6 +358,7 @@
     if (view === "work") renderWorkView(arg);
     if (view === "content-production") renderContentProductionView();
     if (view === "whatsapp") renderWhatsAppView();
+    if (view === "tasks") renderTasksView();
     if (view === "backup") renderBackupList();
 
     closeSidebarMobile();
@@ -5427,6 +5428,194 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     }
   }
 
+  /* ====================== My Tasks ====================== */
+  const TASKS = { list: [], loaded: false, bound: false, filter: "mine", editingId: null };
+
+  const taskToday = () => new Date().toISOString().slice(0, 10);
+  const taskPriClass = (p) => "task-pri-" + String(p || "medium").toLowerCase();
+
+  function taskVisibleList() {
+    const me = state.me;
+    if (TASKS.filter === "createdByMe") return TASKS.list.filter((t) => String(t.createdBy) === String(me.id));
+    if (TASKS.filter === "all") return TASKS.list;
+    return TASKS.list.filter((t) => String(t.assignedTo) === String(me.id));
+  }
+
+  function taskCounts() {
+    const me = state.me;
+    return {
+      mine: TASKS.list.filter((t) => String(t.assignedTo) === String(me.id)).length,
+      createdByMe: TASKS.list.filter((t) => String(t.createdBy) === String(me.id)).length,
+      all: TASKS.list.length
+    };
+  }
+
+  function updateTaskBadge() {
+    const badge = $("#taskBadge");
+    if (!badge) return;
+    const n = TASKS.list.filter((t) => String(t.assignedTo) === String(state.me.id) && t.overdue).length;
+    badge.hidden = n === 0;
+    badge.textContent = n;
+  }
+
+  async function renderTasksView() {
+    if (!TASKS.loaded) { await taskLoad(); }
+    taskBind();
+    taskRenderAll();
+  }
+
+  async function taskLoad() {
+    try {
+      TASKS.list = await api("/api/tasks");
+      TASKS.loaded = true;
+      updateTaskBadge();
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  }
+
+  function taskCard(t) {
+    const late = t.overdue;
+    const canToggle = String(t.assignedTo) === String(state.me.id) || state.me.role === "owner" || state.me.role === "manager";
+    const chk = `<input type="checkbox" class="task-done-chk" data-id="${escapeHtml(t.id)}" ${t.status === "Done" ? "checked" : ""} ${canToggle ? "" : "disabled"}>`;
+    return `<div class="task-card" data-id="${escapeHtml(t.id)}">
+      <div class="t-title">${chk}${escapeHtml(t.title)}</div>
+      <div class="t-meta">
+        <span class="task-pri ${taskPriClass(t.priority)}">${escapeHtml(t.priority)}</span>
+        <span>${escapeHtml(t.assignedToName)}</span>
+        ${t.dueDate ? `<span class="${late ? "task-due-late" : ""}">${late ? "Overdue: " : "Due "}${escapeHtml(fmtDate(t.dueDate))}</span>` : ""}
+      </div>
+    </div>`;
+  }
+
+  function taskRenderAll() {
+    const visible = taskVisibleList();
+    const overdue = visible.filter((t) => t.overdue);
+    const open = visible.filter((t) => t.status === "Open" && !t.overdue);
+    const done = visible.filter((t) => t.status === "Done");
+
+    $("#taskListOverdue").innerHTML = overdue.map(taskCard).join("") || `<div class="task-empty">Koi overdue task nathi.</div>`;
+    $("#taskListOpen").innerHTML = open.map(taskCard).join("") || `<div class="task-empty">Koi open task nathi.</div>`;
+    $("#taskListDone").innerHTML = done.map(taskCard).join("") || `<div class="task-empty">Haju koi task done nathi.</div>`;
+
+    const c = taskCounts();
+    $$("#taskFilters .chip").forEach((b) => {
+      b.classList.toggle("active", b.dataset.f === TASKS.filter);
+      const em = b.querySelector("em");
+      if (em) em.textContent = c[b.dataset.f];
+    });
+    updateTaskBadge();
+  }
+
+  async function taskOpenModal(task) {
+    TASKS.editingId = task ? task.id : null;
+    $("#taskModalTitle").textContent = task ? "Edit Task" : "New Task";
+    $("#taskDeleteBtn").hidden = !task;
+    $("#taskTitle").value = task ? task.title : "";
+    $("#taskNotes").value = task ? task.notes : "";
+    $("#taskDue").value = task ? task.dueDate : "";
+    $("#taskPriority").value = task ? task.priority : "Medium";
+
+    const sel = $("#taskAssignee");
+    if (!sel.dataset.loaded) {
+      try {
+        const users = state.users && state.users.length ? state.users : await api("/api/users");
+        state.users = users;
+        sel.innerHTML = users.filter((u) => u.active).map((u) => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join("");
+        sel.dataset.loaded = "1";
+      } catch (e) {
+        showToast(e.message, "error");
+        return;
+      }
+    }
+    sel.value = task ? task.assignedTo : state.me.id;
+
+    const canEdit = !task || task.createdBy === String(state.me.id) || state.me.role === "owner" || state.me.role === "manager";
+    [$("#taskTitle"), $("#taskAssignee"), $("#taskPriority"), $("#taskDue"), $("#taskNotes")].forEach((el) => (el.disabled = !canEdit));
+    $("#taskForm button[type=submit]").textContent = canEdit ? "Save" : (task && String(task.assignedTo) === String(state.me.id) ? "Close" : "Save");
+    $("#taskOverlay").hidden = false;
+  }
+  const taskCloseModal = () => { $("#taskOverlay").hidden = true; TASKS.editingId = null; };
+
+  async function taskSubmit(e) {
+    e.preventDefault();
+    const payload = {
+      title: $("#taskTitle").value.trim(),
+      assignedTo: $("#taskAssignee").value,
+      priority: $("#taskPriority").value,
+      dueDate: $("#taskDue").value,
+      notes: $("#taskNotes").value.trim()
+    };
+    try {
+      if (TASKS.editingId) {
+        const updated = await api(`/api/tasks/${TASKS.editingId}`, { method: "PUT", body: JSON.stringify(payload) });
+        TASKS.list = TASKS.list.map((t) => (t.id === updated.id ? updated : t));
+        showToast("Task save thayu.", "success");
+      } else {
+        const created = await api("/api/tasks", { method: "POST", body: JSON.stringify(payload) });
+        TASKS.list.unshift(created);
+        showToast("Task banyu.", "success");
+      }
+      taskCloseModal();
+      taskRenderAll();
+    } catch (e) { showToast(e.message, "error"); }
+  }
+
+  function taskBind() {
+    if (TASKS.bound) return;
+    TASKS.bound = true;
+
+    $("#taskAddBtn").addEventListener("click", () => taskOpenModal(null));
+    $("#taskModalClose").addEventListener("click", taskCloseModal);
+    $("#taskForm").addEventListener("submit", taskSubmit);
+
+    $("#taskDeleteBtn").addEventListener("click", () => {
+      const id = TASKS.editingId;
+      if (!id) return;
+      const t = TASKS.list.find((x) => x.id === id);
+      openConfirm("Task delete karvu?", `"${t ? t.title : ""}" delete thase.`, async () => {
+        try {
+          await api(`/api/tasks/${id}`, { method: "DELETE" });
+          TASKS.list = TASKS.list.filter((x) => x.id !== id);
+          taskCloseModal();
+          taskRenderAll();
+          showToast("Task delete thayu.", "success");
+        } catch (e) { showToast(e.message, "error"); }
+      });
+    });
+
+    $("#taskFilters").addEventListener("click", (e) => {
+      const b = e.target.closest(".chip[data-f]");
+      if (!b) return;
+      TASKS.filter = b.dataset.f;
+      taskRenderAll();
+    });
+
+    $("#taskCols").addEventListener("click", async (e) => {
+      const chk = e.target.closest(".task-done-chk");
+      if (chk) {
+        e.stopPropagation();
+        const t = TASKS.list.find((x) => x.id === chk.dataset.id);
+        if (!t) return;
+        const next = chk.checked ? "Done" : "Open";
+        chk.disabled = true;
+        try {
+          const updated = await api(`/api/tasks/${t.id}`, { method: "PUT", body: JSON.stringify({ status: next }) });
+          TASKS.list = TASKS.list.map((x) => (x.id === updated.id ? updated : x));
+          taskRenderAll();
+        } catch (err) {
+          showToast(err.message, "error");
+          taskRenderAll();
+        }
+        return;
+      }
+      const card = e.target.closest(".task-card");
+      if (!card) return;
+      const t = TASKS.list.find((x) => x.id === card.dataset.id);
+      if (t) taskOpenModal(t);
+    });
+  }
+
   /* ---- Roles: what this logged-in user may see ---- */
   const ROLE_LABEL = { owner: "Owner", manager: "Manager", sales: "Sales", finance: "Finance", editor: "Editor", designer: "Designer", shooter: "Shooter", sm: "Social media", viewer: "Viewer" };
   const TEAM_ROLES = ["manager", "sales", "finance", "editor", "designer", "shooter", "sm", "viewer"];
@@ -5490,6 +5679,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     populateCategorySelects();
 
     if (can("dashboard")) await loadDashboard();
+    taskLoad().catch(() => {});
     let { view, arg } = parseHash();
     if (!document.getElementById("view-" + view) || !viewAllowed(view)) { view = firstAllowedView(); arg = ""; }
     setActiveView(view, arg);

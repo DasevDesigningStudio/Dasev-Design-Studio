@@ -131,6 +131,7 @@ const ROUTE_RULES = [
   [/^\/packages\/[^/]+\/(works|uploads|ads)(\/|$)/, getOrElse("clients", "calendar")],
   [/^\/(one-time-jobs|packages)(\/|$)/, getOrElse("clients", "payments")],
   [/^\/whatsapp(\/|$)/, () => "payments"],
+  [/^\/tasks(\/|$)/, () => AUTH],
   [/^\/files\/f_[a-f0-9]{32}$/, () => AUTH],
   [/^\/backups(\/|$)/, () => "backup"],
   [/^\/leads(\/|$)/, () => "leads"],
@@ -705,7 +706,7 @@ const DEFAULT_DATA = {
   clientIds: {},             // keyed by mobile (or clientName fallback) -> permanent ID, e.g. "CLI-000124"
   platformOptions: ["Instagram", "Facebook", "YouTube", "LinkedIn", "Twitter/X", "Pinterest", "Other"],
   contentProduction: [], shoots: [], designs: [], socialMediaPosts: [], monthlyCycles: [], festivalOrders: [],
-  waTemplates: [], waLog: []
+  waTemplates: [], waLog: [], tasks: []
 };
 
 const dbq = () => (dbContext.getStore() || {}).client || pool;
@@ -739,7 +740,8 @@ async function loadData() {
     monthlyCycles: Array.isArray(raw.monthlyCycles) ? raw.monthlyCycles : [],
     festivalOrders: Array.isArray(raw.festivalOrders) ? raw.festivalOrders : [],
     waTemplates: Array.isArray(raw.waTemplates) ? raw.waTemplates : [],
-    waLog: Array.isArray(raw.waLog) ? raw.waLog : []
+    waLog: Array.isArray(raw.waLog) ? raw.waLog : [],
+    tasks: Array.isArray(raw.tasks) ? raw.tasks : []
   };
 
   // One-time migration: make sure the "Nasto" expense category exists on
@@ -3659,6 +3661,127 @@ app.get("/api/backups/:id/download", async (req, res) => {
   }
 });
 
+/* ---------------------------------------------------------------------- */
+/* Team tasks ("mane assign thayela kaam")                                */
+/* ---------------------------------------------------------------------- */
+
+const TASK_PRIORITIES = ["High", "Medium", "Low"];
+const isOwnerOrManager = (role) => role === "owner" || role === "manager";
+const taskToday = () => new Date().toISOString().slice(0, 10);
+
+function taskVisible(t, user) {
+  return isOwnerOrManager(user.role) || t.assignedTo === String(user.id) || t.createdBy === String(user.id);
+}
+
+function taskOut(t) {
+  const overdue = t.status === "Open" && !!t.dueDate && t.dueDate < taskToday();
+  return { ...t, overdue };
+}
+
+app.get("/api/tasks", async (req, res) => {
+  try {
+    const d = await loadData();
+    const mine = (d.tasks || []).filter((t) => taskVisible(t, req.user)).map(taskOut);
+    mine.sort((a, b) => (a.status === b.status ? (a.dueDate || "9999").localeCompare(b.dueDate || "9999") : a.status === "Open" ? -1 : 1));
+    res.json(mine);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/tasks", async (req, res) => {
+  try {
+    const b = req.body || {};
+    const title = cleanText(b.title).slice(0, 140);
+    if (!title) return res.status(400).json({ error: "Task nu title joie." });
+    const assignedTo = cleanText(b.assignedTo);
+    if (!assignedTo) return res.status(400).json({ error: "Task kone assign karvu che te chuno." });
+    const { rows } = await pool.query("SELECT id, name FROM users WHERE id = $1 AND active = TRUE", [assignedTo]);
+    if (!rows[0]) return res.status(400).json({ error: "Aa team member active nathi ke malyo nahi." });
+    const priority = TASK_PRIORITIES.includes(b.priority) ? b.priority : "Medium";
+    const task = {
+      id: "TSK-" + crypto.randomBytes(5).toString("hex"),
+      title,
+      notes: cleanText(b.notes).slice(0, 2000),
+      assignedTo: String(rows[0].id),
+      assignedToName: rows[0].name,
+      priority,
+      dueDate: cleanText(b.dueDate).slice(0, 10),
+      status: "Open",
+      createdBy: String(req.user.id),
+      createdByName: req.user.name,
+      createdAt: new Date().toISOString(),
+      completedAt: ""
+    };
+    const d = await loadData();
+    d.tasks.push(task);
+    await saveData(d);
+    await logActivity(pool, req.user, "task_created", "task", task.id, `${req.user.name} assigned "${title}" to ${rows[0].name}`, null);
+    res.status(201).json(taskOut(task));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put("/api/tasks/:id", async (req, res) => {
+  try {
+    const d = await loadData();
+    const t = d.tasks.find((x) => x.id === req.params.id);
+    if (!t) return res.status(404).json({ error: "Task malyu nahi." });
+    const canEditAll = isOwnerOrManager(req.user.role) || t.createdBy === String(req.user.id);
+    const b = req.body || {};
+
+    if (canEditAll) {
+      if (b.title !== undefined) {
+        const title = cleanText(b.title).slice(0, 140);
+        if (!title) return res.status(400).json({ error: "Task nu title joie." });
+        t.title = title;
+      }
+      if (b.notes !== undefined) t.notes = cleanText(b.notes).slice(0, 2000);
+      if (b.priority !== undefined && TASK_PRIORITIES.includes(b.priority)) t.priority = b.priority;
+      if (b.dueDate !== undefined) t.dueDate = cleanText(b.dueDate).slice(0, 10);
+      if (b.assignedTo !== undefined && String(b.assignedTo) !== t.assignedTo) {
+        const { rows } = await pool.query("SELECT id, name FROM users WHERE id = $1 AND active = TRUE", [b.assignedTo]);
+        if (!rows[0]) return res.status(400).json({ error: "Aa team member active nathi ke malyo nahi." });
+        t.assignedTo = String(rows[0].id);
+        t.assignedToName = rows[0].name;
+      }
+    } else if (!(b.title === undefined && b.notes === undefined && b.priority === undefined && b.dueDate === undefined && b.assignedTo === undefined)) {
+      return res.status(403).json({ error: "Aa task tame edit nathi kari shakta, matra status badli shako." });
+    }
+
+    if (b.status !== undefined) {
+      if (!taskVisible(t, req.user)) return res.status(403).json({ error: "Aa task tamaru nathi." });
+      if (!["Open", "Done"].includes(b.status)) return res.status(400).json({ error: "Status khotu che." });
+      t.status = b.status;
+      t.completedAt = b.status === "Done" ? new Date().toISOString() : "";
+    }
+
+    await saveData(d);
+    await logActivity(pool, req.user, "task_updated", "task", t.id, `${req.user.name} updated task "${t.title}"`, null);
+    res.json(taskOut(t));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/tasks/:id", async (req, res) => {
+  try {
+    const d = await loadData();
+    const t = d.tasks.find((x) => x.id === req.params.id);
+    if (!t) return res.status(404).json({ error: "Task malyu nahi." });
+    if (!(isOwnerOrManager(req.user.role) || t.createdBy === String(req.user.id))) {
+      return res.status(403).json({ error: "Aa task tame delete nathi kari shakta." });
+    }
+    d.tasks = d.tasks.filter((x) => x.id !== t.id);
+    await saveData(d);
+    await logActivity(pool, req.user, "task_deleted", "task", t.id, `${req.user.name} deleted task "${t.title}"`, null);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get("/api/settings", async (req, res) => {
   const data = await loadData();
   res.json(data.settings);
@@ -3801,7 +3924,8 @@ app.post("/api/restore", upload.single("backupFile"), reenterDb, async (req, res
       monthlyCycles: Array.isArray(parsed.monthlyCycles) ? parsed.monthlyCycles : [],
       festivalOrders: Array.isArray(parsed.festivalOrders) ? parsed.festivalOrders : [],
       waTemplates: Array.isArray(parsed.waTemplates) ? parsed.waTemplates : [],
-      waLog: Array.isArray(parsed.waLog) ? parsed.waLog : []
+      waLog: Array.isArray(parsed.waLog) ? parsed.waLog : [],
+      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : []
     };
     await saveData(restored);
     res.json({ success: true, message: "Backup restored successfully" });

@@ -38,6 +38,7 @@
   <nav class="sidebar-nav">
     <div class="nav-group-label">Main</div>
     <a href="#dashboard" class="nav-item active" data-view="dashboard"><i class="fa-solid fa-grip"></i><span>Dashboard</span></a>
+    <a href="#tasks" class="nav-item" data-view="tasks"><i class="fa-solid fa-list-check"></i><span>My Tasks</span><em class="nav-badge" id="taskBadge" hidden>0</em></a>
     <a href="#calendar" class="nav-item" data-view="calendar"><i class="fa-regular fa-calendar"></i><span>Agency Calendar</span></a>
 
     <div class="nav-group-label">Clients</div>
@@ -479,6 +480,77 @@
             <button type="button" class="btn btn-ghost" id="waQueueSkip">Skip</button>
             <a class="btn btn-success" id="waQueueOpen" href="#" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-whatsapp"></i> Open WhatsApp</a>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= TASKS ======================= -->
+    <section class="view" id="view-tasks">
+      <div class="view-header">
+        <div>
+          <h1>My Tasks</h1>
+          <p class="view-subtitle">Tamne assign thayela kaam, deadline ane priority sathe.</p>
+        </div>
+        <button class="btn btn-primary" id="taskAddBtn"><i class="fa-solid fa-plus"></i> New Task</button>
+      </div>
+
+      <div class="toolbar">
+        <div class="chip-filters" id="taskFilters">
+          <button type="button" class="chip active" data-f="mine">Mane assign <em>0</em></button>
+          <button type="button" class="chip" data-f="createdByMe">Mein assign karya <em>0</em></button>
+          <button type="button" class="chip" data-f="all">Badha <em>0</em></button>
+        </div>
+      </div>
+
+      <div class="task-cols" id="taskCols">
+        <div class="task-col">
+          <h3>Overdue</h3>
+          <div class="task-list" id="taskListOverdue"></div>
+        </div>
+        <div class="task-col">
+          <h3>Open</h3>
+          <div class="task-list" id="taskListOpen"></div>
+        </div>
+        <div class="task-col">
+          <h3>Done</h3>
+          <div class="task-list" id="taskListDone"></div>
+        </div>
+      </div>
+
+      <div class="modal-overlay" id="taskOverlay" hidden>
+        <div class="modal">
+          <div class="modal-head">
+            <h2 id="taskModalTitle">New Task</h2>
+            <button type="button" class="icon-btn" id="taskModalClose" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+          </div>
+          <form id="taskForm">
+            <div class="modal-body">
+              <label class="lbl" for="taskTitle">Title *</label>
+              <input type="text" id="taskTitle" maxlength="140" required />
+              <label class="lbl" for="taskAssignee">Assign to *</label>
+              <select id="taskAssignee" required></select>
+              <div class="form-row">
+                <div>
+                  <label class="lbl" for="taskPriority">Priority</label>
+                  <select id="taskPriority">
+                    <option value="High">High</option>
+                    <option value="Medium" selected>Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="lbl" for="taskDue">Due date</label>
+                  <input type="date" id="taskDue" />
+                </div>
+              </div>
+              <label class="lbl" for="taskNotes">Notes</label>
+              <textarea id="taskNotes" rows="4" maxlength="2000"></textarea>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-ghost" id="taskDeleteBtn" hidden><i class="fa-regular fa-trash-can"></i> Delete</button>
+              <button type="submit" class="btn btn-primary">Save</button>
+            </div>
+          </form>
         </div>
       </div>
     </section>
