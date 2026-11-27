@@ -1751,3 +1751,196 @@ body { overflow-x: hidden; max-width: 100vw; }
     flex: 0 0 38px;
   }
 }
+
+/* ===== TASK MODAL — match AgencyOS light form system ===== */
+#taskOverlay .modal {
+  width: min(760px, calc(100vw - 40px));
+  max-width: 760px;
+  max-height: min(88vh, 760px);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg);
+}
+
+#taskOverlay .modal-head {
+  min-height: 64px;
+  padding: 16px 22px;
+  background: var(--card);
+}
+
+#taskOverlay .modal-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 750;
+}
+
+#taskForm .modal-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 18px 22px 20px;
+  overflow-y: auto;
+}
+
+#taskForm .modal-body > .lbl {
+  display: block;
+  width: 100%;
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+#taskForm .modal-body > input,
+#taskForm .modal-body > select,
+#taskForm .modal-body > textarea,
+#taskForm .form-row input,
+#taskForm .form-row select {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color .15s var(--ease), box-shadow .15s var(--ease), background .15s var(--ease);
+}
+
+#taskForm .modal-body > input:focus,
+#taskForm .modal-body > select:focus,
+#taskForm .modal-body > textarea:focus,
+#taskForm .form-row input:focus,
+#taskForm .form-row select:focus {
+  border-color: var(--accent);
+  background: var(--card);
+  box-shadow: 0 0 0 3px var(--accent-light);
+}
+
+#taskForm .modal-body > textarea {
+  min-height: 100px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+#taskForm .form-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  margin: 5px 0 2px;
+}
+
+#taskForm .form-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+#taskForm .form-row .lbl {
+  display: block;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+#taskDeleteBtn[hidden] {
+  display: none !important;
+}
+
+#taskOverlay .modal-footer {
+  min-height: 66px;
+  padding: 12px 22px;
+  background: var(--card);
+}
+
+@media (max-width: 600px) {
+  #taskOverlay .modal {
+    width: calc(100vw - 24px);
+    max-width: none;
+    max-height: 90dvh;
+    border-radius: 16px 16px 12px 12px;
+  }
+  #taskOverlay .modal-head { padding: 14px 16px; }
+  #taskForm .modal-body { padding: 15px 16px 18px; }
+  #taskForm .form-row { grid-template-columns: 1fr; gap: 9px; }
+  #taskOverlay .modal-footer { padding: 12px 16px; }
+}
+
+/* ========================================================================
+   AgencyOS Task Module — Leads / Main Dashboard visual parity polish
+   Appended overrides only. Existing module styles and behavior are retained.
+   ======================================================================== */
+#view-tasks .view-header{margin-bottom:18px;align-items:center}
+#view-tasks .view-header h1{font-size:23px;letter-spacing:-.025em}
+#view-tasks .view-subtitle{margin-top:5px;color:var(--text-muted);font-size:13px}
+
+/* KPI cards mirror the existing .stat-card system used by Leads/Dashboard */
+#view-tasks .task-overview-grid{grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;margin:18px 0 20px}
+#view-tasks .task-kpi{position:relative;isolation:isolate;min-height:96px;gap:14px;padding:17px 18px;border:1px solid var(--border);border-radius:16px;background:var(--card);box-shadow:var(--shadow-sm);overflow:hidden;transition:transform .2s var(--ease),box-shadow .2s var(--ease)}
+#view-tasks .task-kpi:hover{transform:translateY(-2px);box-shadow:var(--shadow-md)}
+#view-tasks .task-kpi::after{content:"";position:absolute;z-index:-1;right:-25px;top:-34px;width:92px;height:92px;border-radius:50%;opacity:.09;background:var(--task-kpi-color,var(--accent))}
+#view-tasks .task-kpi>span{width:46px;height:46px;border-radius:14px;background:var(--task-kpi-bg,var(--accent-light));color:var(--task-kpi-color,var(--accent-dark));font-size:18px}
+#view-tasks .task-kpi small{font-size:10.5px;line-height:1.3;letter-spacing:.035em;text-transform:uppercase;color:var(--text-muted);font-weight:750;white-space:normal}
+#view-tasks .task-kpi strong{font-size:23px;line-height:1.15;margin-top:4px;font-weight:800;letter-spacing:-.02em}
+#view-tasks .task-kpi:nth-child(1){--task-kpi-color:var(--accent);--task-kpi-bg:var(--accent-light)}
+#view-tasks .task-kpi:nth-child(2){--task-kpi-color:var(--blue);--task-kpi-bg:var(--blue-bg)}
+#view-tasks .task-kpi:nth-child(3){--task-kpi-color:var(--violet);--task-kpi-bg:var(--violet-bg)}
+#view-tasks .task-kpi:nth-child(4){--task-kpi-color:var(--warning);--task-kpi-bg:var(--warning-bg)}
+#view-tasks .task-kpi:nth-child(5){--task-kpi-color:var(--success);--task-kpi-bg:var(--success-bg)}
+#view-tasks .task-kpi:nth-child(6){--task-kpi-color:var(--danger);--task-kpi-bg:var(--danger-bg)}
+
+/* One contained filter / search surface, matching Leads page */
+#view-tasks .task-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 18px;padding:14px 16px;border:1px solid var(--border);border-radius:16px;background:var(--card);box-shadow:var(--shadow-sm)}
+#view-tasks #taskFilters{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#view-tasks #taskFilters .chip{min-height:36px;padding:8px 13px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--text-muted);font-size:12px;font-weight:650;transition:background .15s,border-color .15s,color .15s}
+#view-tasks #taskFilters .chip.active{border-color:var(--accent);background:var(--accent);color:#fff;box-shadow:0 3px 9px color-mix(in srgb,var(--accent) 18%,transparent)}
+#view-tasks #taskFilters .chip em{margin-left:4px;font-style:normal;opacity:.78}
+#view-tasks .task-tools{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+#view-tasks .task-tools input{width:220px;min-width:150px;height:40px;border-radius:11px;background:var(--bg);border-color:var(--border)}
+#view-tasks .task-tools select{height:40px;min-width:125px;border-radius:11px;background:var(--card)}
+#view-tasks #taskViewSwitch.task-view-switch{height:42px;margin-left:2px;padding:4px;border:1px solid var(--border);border-radius:12px;background:var(--bg);gap:3px}
+#view-tasks #taskViewSwitch button{width:34px;min-width:34px;height:32px;border-radius:9px;font-size:15px}
+#view-tasks #taskViewSwitch button.active{background:var(--accent-light);color:var(--accent-dark);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 18%,transparent)}
+
+/* Board columns and cards: clean white surfaces, subtle status identity */
+#view-tasks .task-cols-inner{gap:14px}
+#view-tasks .task-col,#view-tasks .task-kanban-col{padding:14px;border:1px solid var(--border);border-radius:15px;background:var(--card);box-shadow:var(--shadow-sm)}
+#view-tasks .task-col-head{padding-bottom:11px;margin-bottom:12px;border-bottom:1px solid var(--border)}
+#view-tasks .task-col-head h3{font-size:11px;letter-spacing:.055em;font-weight:800}
+#view-tasks .task-col-head>span{min-width:25px;text-align:center;background:var(--bg);font-weight:700}
+#view-tasks .task-card{padding:14px;border-radius:12px;background:var(--card);border:1px solid var(--border);box-shadow:0 2px 7px rgba(15,40,38,.045)}
+#view-tasks .task-card:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));box-shadow:var(--shadow-sm)}
+#view-tasks .task-card .t-title{font-size:13px;font-weight:750;color:var(--text)}
+#view-tasks .task-card-notes{line-height:1.55}
+#view-tasks .task-status-select{background:var(--bg);border-radius:8px;min-height:30px}
+#view-tasks .task-calendar-day,#view-tasks .task-report-card,#view-tasks .task-report-panel{border-radius:15px;box-shadow:var(--shadow-sm)}
+#view-tasks .task-cal-cell{border-radius:10px}
+
+/* Modal: compact centered dialog, labels stacked above controls */
+#taskOverlay.modal-overlay{padding:24px;align-items:center;justify-content:center}
+#taskOverlay .modal{box-sizing:border-box;width:min(680px,calc(100vw - 40px));max-width:680px;max-height:min(88vh,780px);margin:auto;border:1px solid var(--border);border-radius:18px;background:var(--card);box-shadow:var(--shadow-lg)}
+#taskOverlay .modal-head{flex:none;padding:18px 22px;background:var(--card)}
+#taskOverlay .modal-head h2{font-size:17px;font-weight:800}
+#taskOverlay #taskForm{display:flex;min-height:0;flex-direction:column;overflow:hidden}
+#taskOverlay #taskForm .modal-body{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;padding:18px 22px 20px;overflow-y:auto}
+#taskOverlay #taskForm .modal-body>.lbl{display:block;margin:4px 0 0;font-size:12px;font-weight:750;line-height:1.35;color:var(--text-muted)}
+#taskOverlay #taskForm .modal-body>input,#taskOverlay #taskForm .modal-body>select,#taskOverlay #taskForm .modal-body>textarea,#taskOverlay #taskForm .form-row input,#taskOverlay #taskForm .form-row select{box-sizing:border-box;display:block;width:100%;min-width:0;min-height:42px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font:inherit;font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s,background .15s}
+#taskOverlay #taskForm .modal-body>input:focus,#taskOverlay #taskForm .modal-body>select:focus,#taskOverlay #taskForm .modal-body>textarea:focus,#taskOverlay #taskForm .form-row input:focus,#taskOverlay #taskForm .form-row select:focus{border-color:var(--accent);background:var(--card);box-shadow:0 0 0 3px var(--accent-light)}
+#taskOverlay #taskForm .modal-body>textarea{min-height:100px;resize:vertical;line-height:1.5}
+#taskOverlay #taskForm .form-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;width:100%;margin:6px 0 3px}
+#taskOverlay #taskForm .form-row>div{display:flex;min-width:0;flex-direction:column;gap:6px}
+#taskOverlay #taskForm .form-row .lbl{display:block;margin:0;font-size:12px;font-weight:750;color:var(--text-muted)}
+#taskOverlay .modal-footer{flex:none;min-height:66px;padding:12px 22px;background:var(--card)}
+#taskOverlay #taskDeleteBtn[hidden]{display:none!important}
+
+@media(max-width:1250px){#view-tasks .task-overview-grid{grid-template-columns:repeat(3,minmax(0,1fr))}#view-tasks .task-toolbar{align-items:flex-start;flex-direction:column}#view-tasks .task-tools{width:100%;flex-wrap:wrap}#view-tasks .task-tools input{flex:1;width:auto}}
+@media(max-width:900px){#view-tasks .task-cols-inner{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){#view-tasks .view-header h1{font-size:20px}#view-tasks .task-overview-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}#view-tasks .task-kpi{min-height:78px;padding:11px;gap:9px;border-radius:13px}#view-tasks .task-kpi>span{width:36px;height:36px;border-radius:11px;font-size:15px}#view-tasks .task-kpi strong{font-size:19px}#view-tasks .task-kpi small{font-size:9px}#view-tasks .task-toolbar{padding:11px;border-radius:13px}#view-tasks #taskFilters{width:100%}#view-tasks #taskFilters .chip{flex:1;padding:7px 8px;font-size:10px;text-align:center}#view-tasks .task-tools{display:grid;grid-template-columns:1fr 1fr;width:100%}#view-tasks .task-tools input{grid-column:1/-1;width:100%;min-width:0}#view-tasks .task-tools select{width:100%;min-width:0}#view-tasks #taskViewSwitch{grid-column:1/-1;width:max-content;margin:2px 0 0 auto}#view-tasks .task-cols-inner{grid-template-columns:1fr}#taskOverlay.modal-overlay{padding:12px}#taskOverlay .modal{width:100%;max-width:none;max-height:92dvh;border-radius:16px}#taskOverlay .modal-head{padding:15px 16px}#taskOverlay #taskForm .modal-body{padding:14px 16px 17px}#taskOverlay #taskForm .form-row{grid-template-columns:1fr;gap:9px}#taskOverlay .modal-footer{padding:11px 16px}}
