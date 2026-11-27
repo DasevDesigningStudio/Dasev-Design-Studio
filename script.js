@@ -5428,17 +5428,27 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     }
   }
 
-  /* ====================== My Tasks ====================== */
-  const TASKS = { list: [], loaded: false, bound: false, filter: "mine", editingId: null };
+  /* ====================== My Tasks — upgraded views ====================== */
+  const TASK_STATUS = ["Open", "In Progress", "Review", "Done"];
+  const TASK_PRIORITY = ["Urgent", "High", "Medium", "Low"];
+  const TASKS = { list: [], loaded: false, bound: false, filter: "mine", editingId: null, view: "list", search: "", priority: "all", assignee: "all", calendarCursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1) };
 
-  const taskToday = () => new Date().toISOString().slice(0, 10);
+  const taskToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
   const taskPriClass = (p) => "task-pri-" + String(p || "medium").toLowerCase();
+  const taskStatusClass = (s) => "task-status-" + String(s || "open").toLowerCase().replace(/[^a-z]+/g, "-");
 
   function taskVisibleList() {
     const me = state.me;
-    if (TASKS.filter === "createdByMe") return TASKS.list.filter((t) => String(t.createdBy) === String(me.id));
-    if (TASKS.filter === "all") return TASKS.list;
-    return TASKS.list.filter((t) => String(t.assignedTo) === String(me.id));
+    let list = TASKS.list;
+    if (TASKS.filter === "createdByMe") list = list.filter((t) => String(t.createdBy) === String(me.id));
+    else if (TASKS.filter === "mine") list = list.filter((t) => String(t.assignedTo) === String(me.id));
+    if (TASKS.priority !== "all") list = list.filter((t) => t.priority === TASKS.priority);
+    if (TASKS.assignee !== "all") list = list.filter((t) => String(t.assignedTo) === String(TASKS.assignee));
+    if (TASKS.search) {
+      const q = TASKS.search.toLowerCase();
+      list = list.filter((t) => [t.title,t.notes,t.assignedToName,t.createdByName].some(v => String(v || "").toLowerCase().includes(q)));
+    }
+    return list;
   }
 
   function taskCounts() {
@@ -5459,7 +5469,8 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   async function renderTasksView() {
-    if (!TASKS.loaded) { await taskLoad(); }
+    if (!TASKS.loaded) await taskLoad();
+    try { await taskLoadAssignees(); } catch (_) { /* task list remains usable if team lookup fails */ }
     taskBind();
     taskRenderAll();
   }
@@ -5469,42 +5480,158 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       TASKS.list = await api("/api/tasks");
       TASKS.loaded = true;
       updateTaskBadge();
-    } catch (e) {
-      showToast(e.message, "error");
-    }
+    } catch (e) { showToast(e.message, "error"); }
+  }
+
+  function taskStatusSelect(t) {
+    const canChange = String(t.assignedTo) === String(state.me.id) || String(t.createdBy) === String(state.me.id) || ["owner","manager"].includes(state.me.role);
+    return `<select class="task-status-select" data-task-status="${escapeHtml(t.id)}" aria-label="Change status" ${canChange ? "" : "disabled"}>${TASK_STATUS.map(s => `<option value="${s}" ${t.status===s?"selected":""}>${s}</option>`).join("")}</select>`;
   }
 
   function taskCard(t) {
-    const late = t.overdue;
-    const canToggle = String(t.assignedTo) === String(state.me.id) || state.me.role === "owner" || state.me.role === "manager";
-    const chk = `<input type="checkbox" class="task-done-chk" data-id="${escapeHtml(t.id)}" ${t.status === "Done" ? "checked" : ""} ${canToggle ? "" : "disabled"}>`;
-    return `<div class="task-card" data-id="${escapeHtml(t.id)}">
-      <div class="t-title">${chk}${escapeHtml(t.title)}</div>
-      <div class="t-meta">
-        <span class="task-pri ${taskPriClass(t.priority)}">${escapeHtml(t.priority)}</span>
-        <span>${escapeHtml(t.assignedToName)}</span>
-        ${t.dueDate ? `<span class="${late ? "task-due-late" : ""}">${late ? "Overdue: " : "Due "}${escapeHtml(fmtDate(t.dueDate))}</span>` : ""}
+    return `<article class="task-card ${t.overdue ? "is-overdue" : ""}" data-id="${escapeHtml(t.id)}" tabindex="0" role="button" aria-label="Open task ${escapeHtml(t.title)}">
+      <div class="task-card-top"><span class="task-pri ${taskPriClass(t.priority)}">${escapeHtml(t.priority)}</span>${t.overdue ? `<span class="task-overdue-tag">Overdue</span>` : ""}</div>
+      <div class="t-title">${escapeHtml(t.title)}</div>
+      ${t.notes ? `<p class="task-card-notes">${escapeHtml(t.notes)}</p>` : ""}
+      <div class="t-meta"><span><i class="fa-regular fa-user"></i> ${escapeHtml(t.assignedToName || "Unassigned")}</span>${t.dueDate ? `<span class="${t.overdue ? "task-due-late" : ""}"><i class="fa-regular fa-calendar"></i> ${escapeHtml(fmtDate(t.dueDate))}</span>` : ""}</div>
+      <div class="task-card-bottom">${taskStatusSelect(t)}<small>By ${escapeHtml(t.createdByName || "—")}</small></div>
+    </article>`;
+  }
+
+  function taskRenderList(list) {
+    const sections = ["Open","In Progress","Review","Done"];
+    return `<div class="task-cols-inner">${sections.map(status => {
+      const items = list.filter(t => t.status === status);
+      const lateCount = items.filter(t => t.overdue).length;
+      return `<section class="task-col"><div class="task-col-head"><h3>${status}</h3><span>${items.length}${lateCount ? ` · ${lateCount} overdue` : ""}</span></div><div class="task-list">${items.map(taskCard).join("") || `<div class="task-empty">No ${status.toLowerCase()} tasks.</div>`}</div></section>`;
+    }).join("")}</div>`;
+  }
+
+  function taskRenderKanban(list) {
+    return `<div class="task-kanban">${TASK_STATUS.map(status => {
+      const items = list.filter(t => t.status === status);
+      return `<section class="task-kanban-col"><div class="task-col-head"><h3>${status}</h3><span>${items.length}</span></div><div class="task-list">${items.map(taskCard).join("") || `<div class="task-empty">No tasks in this status.</div>`}</div></section>`;
+    }).join("")}</div>`;
+  }
+
+  function taskRenderCalendar(list) {
+    const cursor = TASKS.calendarCursor;
+    const year = cursor.getFullYear();
+    const month = cursor.getMonth();
+    const first = new Date(year, month, 1);
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const monthLabel = first.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+    const byDate = {};
+    list.filter(t => t.dueDate).forEach(t => { (byDate[t.dueDate] ||= []).push(t); });
+    const datedInMonth = list.filter(t => {
+      if (!t.dueDate) return false;
+      const d = new Date(`${t.dueDate}T00:00:00`);
+      return d.getFullYear() === year && d.getMonth() === month;
+    });
+    const noDate = list.filter(t => !t.dueDate);
+    const cells = [];
+    for (let i = 0; i < first.getDay(); i++) cells.push(`<div class="task-cal-cell is-empty" aria-hidden="true"></div>`);
+    for (let day = 1; day <= daysInMonth; day++) {
+      const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const items = byDate[key] || [];
+      const isToday = key === taskToday();
+      cells.push(`<div class="task-cal-cell ${isToday ? "is-today" : ""} ${key < taskToday() ? "is-past" : ""}">
+        <div class="task-cal-date"><b>${day}</b>${isToday ? `<span>Today</span>` : ""}<small>${items.length || ""}</small></div>
+        <div class="task-cal-events">${items.slice(0, 3).map(t => `<button type="button" class="task-cal-event pri-${String(t.priority).toLowerCase()}" data-task-open="${escapeHtml(t.id)}" title="${escapeHtml(t.title)} · ${escapeHtml(t.status)}"><span>${escapeHtml(t.title)}</span></button>`).join("")}${items.length > 3 ? `<small class="task-cal-more">+${items.length - 3} more</small>` : ""}</div>
+      </div>`);
+    }
+    return `<div class="task-calendar-view">
+      <div class="task-calendar-head"><div><h2>Deadline calendar</h2><p>${datedInMonth.length} task(s) due this month</p></div>
+        <div class="task-calendar-nav"><button type="button" class="btn btn-outline btn-sm" data-task-calendar="-1" aria-label="Previous month"><i class="fa-solid fa-chevron-left"></i></button><strong>${escapeHtml(monthLabel)}</strong><button type="button" class="btn btn-outline btn-sm" data-task-calendar="1" aria-label="Next month"><i class="fa-solid fa-chevron-right"></i></button></div>
       </div>
+      <div class="task-calendar-scroll"><div class="task-calendar-grid">
+        ${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d => `<div class="task-cal-weekday">${d}</div>`).join("")}
+        ${cells.join("")}
+      </div></div>
+      ${noDate.length ? `<section class="task-no-date"><div><strong>No due date</strong><small>${noDate.length} task(s)</small></div><div class="task-calendar-items">${noDate.map(taskCard).join("")}</div></section>` : ""}
     </div>`;
   }
 
-  function taskRenderAll() {
-    const visible = taskVisibleList();
-    const overdue = visible.filter((t) => t.overdue);
-    const open = visible.filter((t) => t.status === "Open" && !t.overdue);
-    const done = visible.filter((t) => t.status === "Done");
+  function taskRenderReports(list) {
+    const total = list.length;
+    const counts = Object.fromEntries(TASK_STATUS.map(s => [s, list.filter(t => t.status === s).length]));
+    const done = counts.Done || 0;
+    const pct = total ? Math.round(done / total * 100) : 0;
+    const overdue = list.filter(t => t.overdue).length;
+    const urgent = list.filter(t => t.priority === "Urgent" && t.status !== "Done").length;
+    const priorities = Object.fromEntries(TASK_PRIORITY.map(p => [p, list.filter(t => t.priority === p).length]));
+    const team = {};
+    list.forEach(t => {
+      const id = String(t.assignedTo || "unassigned");
+      if (!team[id]) team[id] = { name: t.assignedToName || "Unassigned", total: 0, done: 0 };
+      team[id].total++;
+      if (t.status === "Done") team[id].done++;
+    });
+    const teamRows = Object.values(team).sort((a,b) => b.total-a.total).map(m => `<div class="task-team-row"><span>${escapeHtml(m.name)}</span><div class="task-report-track"><i style="width:${m.total ? m.done/m.total*100 : 0}%"></i></div><b>${m.done}/${m.total}</b></div>`).join("");
+    return `<div class="task-reports"><div class="task-report-grid">
+      <div class="task-report-card"><small>Total tasks</small><strong>${total}</strong></div>
+      <div class="task-report-card"><small>Completed</small><strong>${done}</strong></div>
+      <div class="task-report-card"><small>Overdue</small><strong>${overdue}</strong></div>
+      <div class="task-report-card"><small>Urgent open</small><strong>${urgent}</strong></div>
+    </div>
+    <section class="task-report-panel"><div class="task-report-panel-head"><div><h2>Completion rate</h2><p>${done} of ${total} tasks completed</p></div><strong>${pct}%</strong></div><div class="task-progress"><span style="width:${pct}%"></span></div></section>
+    <div class="task-report-columns"><section class="task-report-panel"><h2>Status breakdown</h2>${TASK_STATUS.map(status => `<div class="task-report-row"><span>${status}</span><div class="task-report-track"><i style="width:${total ? counts[status]/total*100 : 0}%"></i></div><b>${counts[status]}</b></div>`).join("")}</section>
+    <section class="task-report-panel"><h2>Priority breakdown</h2>${TASK_PRIORITY.map(priority => `<div class="task-report-row"><span>${priority}</span><div class="task-report-track"><i style="width:${total ? priorities[priority]/total*100 : 0}%"></i></div><b>${priorities[priority]}</b></div>`).join("")}</section></div>
+    <section class="task-report-panel"><h2>Team workload · completed / assigned</h2>${teamRows || `<div class="task-empty">No task data available.</div>`}</section></div>`;
+  }
 
-    $("#taskListOverdue").innerHTML = overdue.map(taskCard).join("") || `<div class="task-empty">Koi overdue task nathi.</div>`;
-    $("#taskListOpen").innerHTML = open.map(taskCard).join("") || `<div class="task-empty">Koi open task nathi.</div>`;
-    $("#taskListDone").innerHTML = done.map(taskCard).join("") || `<div class="task-empty">Haju koi task done nathi.</div>`;
+  function taskRenderOverview(list) {
+    const metrics = [
+      ["Total tasks", list.length, "fa-list-check"],
+      ["Open", list.filter(t => t.status === "Open").length, "fa-circle-dot"],
+      ["In progress", list.filter(t => t.status === "In Progress").length, "fa-spinner"],
+      ["In review", list.filter(t => t.status === "Review").length, "fa-eye"],
+      ["Completed", list.filter(t => t.status === "Done").length, "fa-circle-check"],
+      ["Overdue", list.filter(t => t.overdue).length, "fa-clock"]
+    ];
+    const host = $("#taskOverview");
+    if (host) host.innerHTML = metrics.map(([label,value,icon]) => `<article class="task-kpi"><span><i class="fa-solid ${icon}"></i></span><div><small>${label}</small><strong>${value}</strong></div></article>`).join("");
+  }
+
+  function taskRenderAll() {
+    const list = taskVisibleList();
+    taskRenderOverview(list);
+    const host = $("#taskCols");
+    if (!host) return;
+    if (TASKS.view === "kanban") host.innerHTML = taskRenderKanban(list);
+    else if (TASKS.view === "calendar") host.innerHTML = taskRenderCalendar(list);
+    else if (TASKS.view === "reports") host.innerHTML = taskRenderReports(list);
+    else host.innerHTML = taskRenderList(list);
 
     const c = taskCounts();
-    $$("#taskFilters .chip").forEach((b) => {
+    $$("#taskFilters .chip").forEach(b => {
       b.classList.toggle("active", b.dataset.f === TASKS.filter);
       const em = b.querySelector("em");
       if (em) em.textContent = c[b.dataset.f];
     });
+    $$("#taskViewSwitch [data-task-view]").forEach(b => b.classList.toggle("active", b.dataset.taskView === TASKS.view));
+    const assigneeFilter = $("#taskAssigneeFilter");
+    if (assigneeFilter && assigneeFilter.value !== TASKS.assignee) assigneeFilter.value = TASKS.assignee;
     updateTaskBadge();
+  }
+
+  async function taskLoadAssignees() {
+    if (TASKS.assigneesLoaded) return;
+    try {
+      const users = await api("/api/task-assignees");
+      state.taskAssignees = users;
+      const sel = $("#taskAssignee");
+      if (sel) {
+        sel.innerHTML = users.map(u => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join("");
+        sel.dataset.loaded = "1";
+      }
+      const filter = $("#taskAssigneeFilter");
+      if (filter) {
+        filter.innerHTML = `<option value="all">All assignees</option>` + users.map(u => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join("");
+        filter.value = TASKS.assignee;
+      }
+      TASKS.assigneesLoaded = true;
+    } catch (e) { showToast(e.message, "error"); throw e; }
   }
 
   async function taskOpenModal(task) {
@@ -5515,104 +5642,114 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     $("#taskNotes").value = task ? task.notes : "";
     $("#taskDue").value = task ? task.dueDate : "";
     $("#taskPriority").value = task ? task.priority : "Medium";
+    $("#taskStatus").value = task ? task.status : "Open";
+    try { await taskLoadAssignees(); } catch (_) { return; }
+    $("#taskAssignee").value = task ? task.assignedTo : String(state.me.id);
 
-    const sel = $("#taskAssignee");
-    if (!sel.dataset.loaded) {
-      try {
-        const users = state.users && state.users.length ? state.users : await api("/api/users");
-        state.users = users;
-        sel.innerHTML = users.filter((u) => u.active).map((u) => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join("");
-        sel.dataset.loaded = "1";
-      } catch (e) {
-        showToast(e.message, "error");
-        return;
-      }
-    }
-    sel.value = task ? task.assignedTo : state.me.id;
-
-    const canEdit = !task || task.createdBy === String(state.me.id) || state.me.role === "owner" || state.me.role === "manager";
-    [$("#taskTitle"), $("#taskAssignee"), $("#taskPriority"), $("#taskDue"), $("#taskNotes")].forEach((el) => (el.disabled = !canEdit));
-    $("#taskForm button[type=submit]").textContent = canEdit ? "Save" : (task && String(task.assignedTo) === String(state.me.id) ? "Close" : "Save");
+    const canEdit = !task || String(task.createdBy) === String(state.me.id) || ["owner","manager"].includes(state.me.role);
+    const canChangeStatus = !task || String(task.assignedTo) === String(state.me.id) || String(task.createdBy) === String(state.me.id) || ["owner","manager"].includes(state.me.role);
+    [$("#taskTitle"), $("#taskAssignee"), $("#taskPriority"), $("#taskDue"), $("#taskNotes")].forEach(el => el.disabled = !canEdit);
+    $("#taskStatus").disabled = !canChangeStatus;
+    $("#taskForm button[type=submit]").textContent = (canEdit || canChangeStatus) ? "Save" : "Close";
+    const activityWrap = $("#taskActivityWrap");
+    if (task) {
+      activityWrap.hidden = false;
+      $("#taskActivityList").innerHTML = `<div class="task-empty">Loading activity...</div>`;
+      api(`/api/tasks/${encodeURIComponent(task.id)}/activity`).then(rows => {
+        if (TASKS.editingId !== task.id) return;
+        $("#taskActivityList").innerHTML = rows.length ? rows.map(a => `<div class="task-activity-item"><span class="task-activity-dot"></span><div><b>${escapeHtml(a.user_name || "Team member")}</b><p>${escapeHtml(a.summary || a.action)}</p><small>${escapeHtml(new Date(a.at).toLocaleString("en-IN"))}</small></div></div>`).join("") : `<div class="task-empty">No activity recorded yet.</div>`;
+      }).catch(() => { $("#taskActivityList").innerHTML = `<div class="task-empty">Activity could not be loaded.</div>`; });
+    } else activityWrap.hidden = true;
     $("#taskOverlay").hidden = false;
   }
   const taskCloseModal = () => { $("#taskOverlay").hidden = true; TASKS.editingId = null; };
 
+  async function taskSetStatus(id, status) {
+    try {
+      const updated = await api(`/api/tasks/${id}`, { method: "PUT", body: JSON.stringify({ status }) });
+      TASKS.list = TASKS.list.map(t => t.id === updated.id ? updated : t);
+      taskRenderAll();
+    } catch (err) { showToast(err.message, "error"); taskRenderAll(); }
+  }
+
   async function taskSubmit(e) {
     e.preventDefault();
-    const payload = {
-      title: $("#taskTitle").value.trim(),
-      assignedTo: $("#taskAssignee").value,
-      priority: $("#taskPriority").value,
-      dueDate: $("#taskDue").value,
-      notes: $("#taskNotes").value.trim()
+    let payload = {
+      title: $("#taskTitle").value.trim(), assignedTo: $("#taskAssignee").value,
+      priority: $("#taskPriority").value, dueDate: $("#taskDue").value,
+      notes: $("#taskNotes").value.trim(), status: $("#taskStatus").value
     };
+    if (TASKS.editingId) {
+      const existing = TASKS.list.find(t => t.id === TASKS.editingId);
+      const canEditDetails = existing && (String(existing.createdBy) === String(state.me.id) || ["owner","manager"].includes(state.me.role));
+      if (!canEditDetails) payload = { status: $("#taskStatus").value };
+    }
     try {
       if (TASKS.editingId) {
         const updated = await api(`/api/tasks/${TASKS.editingId}`, { method: "PUT", body: JSON.stringify(payload) });
-        TASKS.list = TASKS.list.map((t) => (t.id === updated.id ? updated : t));
+        TASKS.list = TASKS.list.map(t => t.id === updated.id ? updated : t);
         showToast("Task save thayu.", "success");
       } else {
         const created = await api("/api/tasks", { method: "POST", body: JSON.stringify(payload) });
         TASKS.list.unshift(created);
         showToast("Task banyu.", "success");
       }
-      taskCloseModal();
-      taskRenderAll();
+      taskCloseModal(); taskRenderAll();
     } catch (e) { showToast(e.message, "error"); }
   }
 
   function taskBind() {
     if (TASKS.bound) return;
     TASKS.bound = true;
-
     $("#taskAddBtn").addEventListener("click", () => taskOpenModal(null));
     $("#taskModalClose").addEventListener("click", taskCloseModal);
     $("#taskForm").addEventListener("submit", taskSubmit);
-
+    $("#taskSearch").addEventListener("input", e => { TASKS.search = e.target.value.trim(); taskRenderAll(); });
+    $("#taskPriorityFilter").addEventListener("change", e => { TASKS.priority = e.target.value; taskRenderAll(); });
+    $("#taskAssigneeFilter").addEventListener("change", e => { TASKS.assignee = e.target.value; taskRenderAll(); });
+    $("#taskViewSwitch").addEventListener("click", e => {
+      const b = e.target.closest("[data-task-view]"); if (!b) return;
+      TASKS.view = b.dataset.taskView; taskRenderAll();
+    });
     $("#taskDeleteBtn").addEventListener("click", () => {
-      const id = TASKS.editingId;
-      if (!id) return;
-      const t = TASKS.list.find((x) => x.id === id);
+      const id = TASKS.editingId; if (!id) return;
+      const t = TASKS.list.find(x => x.id === id);
       openConfirm("Task delete karvu?", `"${t ? t.title : ""}" delete thase.`, async () => {
         try {
           await api(`/api/tasks/${id}`, { method: "DELETE" });
-          TASKS.list = TASKS.list.filter((x) => x.id !== id);
-          taskCloseModal();
-          taskRenderAll();
+          TASKS.list = TASKS.list.filter(x => x.id !== id); taskCloseModal(); taskRenderAll();
           showToast("Task delete thayu.", "success");
         } catch (e) { showToast(e.message, "error"); }
       });
     });
-
-    $("#taskFilters").addEventListener("click", (e) => {
-      const b = e.target.closest(".chip[data-f]");
-      if (!b) return;
-      TASKS.filter = b.dataset.f;
-      taskRenderAll();
+    $("#taskFilters").addEventListener("click", e => {
+      const b = e.target.closest(".chip[data-f]"); if (!b) return;
+      TASKS.filter = b.dataset.f; taskRenderAll();
     });
-
-    $("#taskCols").addEventListener("click", async (e) => {
-      const chk = e.target.closest(".task-done-chk");
-      if (chk) {
-        e.stopPropagation();
-        const t = TASKS.list.find((x) => x.id === chk.dataset.id);
-        if (!t) return;
-        const next = chk.checked ? "Done" : "Open";
-        chk.disabled = true;
-        try {
-          const updated = await api(`/api/tasks/${t.id}`, { method: "PUT", body: JSON.stringify({ status: next }) });
-          TASKS.list = TASKS.list.map((x) => (x.id === updated.id ? updated : x));
-          taskRenderAll();
-        } catch (err) {
-          showToast(err.message, "error");
-          taskRenderAll();
-        }
+    $("#taskCols").addEventListener("change", e => {
+      const sel = e.target.closest("[data-task-status]");
+      if (sel) { e.stopPropagation(); taskSetStatus(sel.dataset.taskStatus, sel.value); }
+    });
+    $("#taskCols").addEventListener("click", e => {
+      const calendarNav = e.target.closest("[data-task-calendar]");
+      if (calendarNav) {
+        TASKS.calendarCursor = new Date(TASKS.calendarCursor.getFullYear(), TASKS.calendarCursor.getMonth() + Number(calendarNav.dataset.taskCalendar), 1);
+        taskRenderAll();
         return;
       }
-      const card = e.target.closest(".task-card");
-      if (!card) return;
-      const t = TASKS.list.find((x) => x.id === card.dataset.id);
-      if (t) taskOpenModal(t);
+      const openTarget = e.target.closest("[data-task-open]");
+      if (openTarget) {
+        const t = TASKS.list.find(x => x.id === openTarget.dataset.taskOpen); if (t) taskOpenModal(t);
+        return;
+      }
+      if (e.target.closest("select,button,a,input")) return;
+      const card = e.target.closest(".task-card"); if (!card) return;
+      const t = TASKS.list.find(x => x.id === card.dataset.id); if (t) taskOpenModal(t);
+    });
+    $("#taskCols").addEventListener("keydown", e => {
+      if ((e.key === "Enter" || e.key === " ") && e.target.classList.contains("task-card")) {
+        e.preventDefault(); const t = TASKS.list.find(x => x.id === e.target.dataset.id); if (t) taskOpenModal(t);
+      }
     });
   }
 
