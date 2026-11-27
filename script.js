@@ -5609,7 +5609,11 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       const em = b.querySelector("em");
       if (em) em.textContent = c[b.dataset.f];
     });
-    $$("#taskViewSwitch [data-task-view]").forEach(b => b.classList.toggle("active", b.dataset.taskView === TASKS.view));
+    $$("#taskViewSwitch [data-task-view]").forEach(b => {
+      const active = b.dataset.taskView === TASKS.view;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
+    });
     const assigneeFilter = $("#taskAssigneeFilter");
     if (assigneeFilter && assigneeFilter.value !== TASKS.assignee) assigneeFilter.value = TASKS.assignee;
     updateTaskBadge();
