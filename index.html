@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
 <!-- Styles -->
-<link rel="stylesheet" href="style.css?v=12" />
+<link rel="stylesheet" href="style.css?v=14" />
 </head>
 <body>
 
@@ -494,28 +494,29 @@
         <button class="btn btn-primary" id="taskAddBtn"><i class="fa-solid fa-plus"></i> New Task</button>
       </div>
 
-      <div class="toolbar">
+      <div class="task-overview-grid" id="taskOverview" aria-live="polite"></div>
+      <div class="task-toolbar">
         <div class="chip-filters" id="taskFilters">
           <button type="button" class="chip active" data-f="mine">Mane assign <em>0</em></button>
           <button type="button" class="chip" data-f="createdByMe">Mein assign karya <em>0</em></button>
           <button type="button" class="chip" data-f="all">Badha <em>0</em></button>
         </div>
+        <div class="task-tools">
+          <input id="taskSearch" type="search" placeholder="Search tasks..." aria-label="Search tasks" />
+          <select id="taskPriorityFilter" aria-label="Filter by priority">
+            <option value="all">All priorities</option><option value="Urgent">Urgent</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option>
+          </select>
+          <select id="taskAssigneeFilter" aria-label="Filter by assignee"><option value="all">All assignees</option></select>
+          <div class="task-view-switch" id="taskViewSwitch" role="group" aria-label="Task view">
+            <button type="button" class="active" data-task-view="list" title="List view" aria-label="List view" aria-pressed="true"><i class="fa-solid fa-list" aria-hidden="true"></i></button>
+            <button type="button" data-task-view="kanban" title="Kanban view" aria-label="Kanban view" aria-pressed="false"><i class="fa-solid fa-table-columns" aria-hidden="true"></i></button>
+            <button type="button" data-task-view="calendar" title="Calendar view" aria-label="Calendar view" aria-pressed="false"><i class="fa-regular fa-calendar-days" aria-hidden="true"></i></button>
+            <button type="button" data-task-view="reports" title="Reports view" aria-label="Reports view" aria-pressed="false"><i class="fa-solid fa-chart-column" aria-hidden="true"></i></button>
+          </div>
+        </div>
       </div>
 
-      <div class="task-cols" id="taskCols">
-        <div class="task-col">
-          <h3>Overdue</h3>
-          <div class="task-list" id="taskListOverdue"></div>
-        </div>
-        <div class="task-col">
-          <h3>Open</h3>
-          <div class="task-list" id="taskListOpen"></div>
-        </div>
-        <div class="task-col">
-          <h3>Done</h3>
-          <div class="task-list" id="taskListDone"></div>
-        </div>
-      </div>
+      <div class="task-cols" id="taskCols" aria-live="polite"></div>
 
       <div class="modal-overlay" id="taskOverlay" hidden>
         <div class="modal">
@@ -531,8 +532,15 @@
               <select id="taskAssignee" required></select>
               <div class="form-row">
                 <div>
+                  <label class="lbl" for="taskStatus">Status</label>
+                  <select id="taskStatus">
+                    <option value="Open">Open</option><option value="In Progress">In Progress</option><option value="Review">Review</option><option value="Done">Done</option>
+                  </select>
+                </div>
+                <div>
                   <label class="lbl" for="taskPriority">Priority</label>
                   <select id="taskPriority">
+                    <option value="Urgent">Urgent</option>
                     <option value="High">High</option>
                     <option value="Medium" selected>Medium</option>
                     <option value="Low">Low</option>
@@ -546,6 +554,10 @@
               <label class="lbl" for="taskNotes">Notes</label>
               <textarea id="taskNotes" rows="4" maxlength="2000"></textarea>
             </div>
+            <section class="task-activity-wrap" id="taskActivityWrap" hidden>
+              <h3>Activity history</h3>
+              <div id="taskActivityList"></div>
+            </section>
             <div class="modal-footer">
               <button type="button" class="btn btn-ghost" id="taskDeleteBtn" hidden><i class="fa-regular fa-trash-can"></i> Delete</button>
               <button type="submit" class="btn btn-primary">Save</button>

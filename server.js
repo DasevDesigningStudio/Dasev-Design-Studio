@@ -131,6 +131,7 @@ const ROUTE_RULES = [
   [/^\/packages\/[^/]+\/(works|uploads|ads)(\/|$)/, getOrElse("clients", "calendar")],
   [/^\/(one-time-jobs|packages)(\/|$)/, getOrElse("clients", "payments")],
   [/^\/whatsapp(\/|$)/, () => "payments"],
+  [/^\/task-assignees$/, () => AUTH],
   [/^\/tasks(\/|$)/, () => AUTH],
   [/^\/files\/f_[a-f0-9]{32}$/, () => AUTH],
   [/^\/backups(\/|$)/, () => "backup"],
@@ -621,6 +622,44 @@ async function initDb() {
     )
   `);
   await pool.query("CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT)");
+  // Ensure backup storage exists before migrating legacy tasks.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS app_backups (
+      id SERIAL PRIMARY KEY,
+      day DATE NOT NULL,
+      kind TEXT NOT NULL,
+      size INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      data JSONB NOT NULL
+    )
+  `);
+  await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS app_backups_day_kind ON app_backups (day, kind)");
+  // Dedicated relational task storage. Legacy tasks are migrated once, without deleting the source JSON.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS tasks (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      assigned_to INTEGER,
+      assigned_to_name TEXT NOT NULL DEFAULT '',
+      priority TEXT NOT NULL DEFAULT 'Medium' CHECK (priority IN ('Urgent','High','Medium','Low')),
+      due_date DATE,
+      status TEXT NOT NULL DEFAULT 'Open' CHECK (status IN ('Open','In Progress','Review','Done')),
+      created_by INTEGER,
+      created_by_name TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      completed_at TIMESTAMPTZ,
+      metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  // Upgrade a previously-created v2 table safely if Urgent was not in its CHECK constraint.
+  await pool.query("ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_priority_check");
+  await pool.query("ALTER TABLE tasks ADD CONSTRAINT tasks_priority_check CHECK (priority IN ('Urgent','High','Medium','Low'))");
+  await pool.query("CREATE INDEX IF NOT EXISTS tasks_assigned_due_idx ON tasks (assigned_to, due_date)");
+  await pool.query("CREATE INDEX IF NOT EXISTS tasks_status_due_idx ON tasks (status, due_date)");
+  await pool.query("CREATE INDEX IF NOT EXISTS tasks_created_by_idx ON tasks (created_by)");
+  await migrateLegacyTasks();
   // Images/files DB ni main JSON ma nahi, alag table ma (app fast rahe).
   await pool.query(`
     CREATE TABLE IF NOT EXISTS app_files (
@@ -645,6 +684,59 @@ async function initDb() {
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS app_backups_day_kind ON app_backups (day, kind)");
   await migrateInlineFiles();
   await applyOwnerReset();
+}
+
+// One-time, transactional migration from app_data.data.tasks into the relational tasks table.
+// The original JSON array is deliberately retained as a recovery copy.
+async function migrateLegacyTasks() {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(71420311)");
+    const marker = await client.query("SELECT value FROM app_meta WHERE key = 'tasks_relational_migration_v1'");
+    if (marker.rows[0]?.value === 'done') {
+      await client.query("COMMIT");
+      return;
+    }
+    const source = await client.query("SELECT data FROM app_data WHERE id = $1 FOR UPDATE", [ROW_ID]);
+    const originalData = source.rows[0]?.data || {};
+    const legacy = Array.isArray(originalData.tasks) ? originalData.tasks : [];
+    const snapshotText = JSON.stringify(originalData);
+    await client.query(
+      `INSERT INTO app_backups (day, kind, size, data)
+       VALUES (CURRENT_DATE, 'pre-task-migration', $1, $2::jsonb)
+       ON CONFLICT (day, kind) DO NOTHING`,
+      [Buffer.byteLength(snapshotText), snapshotText]
+    );
+    let migrated = 0;
+    let skipped = 0;
+    for (const old of legacy) {
+      if (!old || !old.id || !String(old.title || '').trim()) { skipped++; continue; }
+      const assigned = Number(old.assignedTo);
+      const creator = Number(old.createdBy);
+      const status = old.status === 'Done' ? 'Done' : (['Open','In Progress','Review'].includes(old.status) ? old.status : 'Open');
+      const priority = ['Urgent','High','Medium','Low'].includes(old.priority) ? old.priority : 'Medium';
+      const dueDate = normalizeTaskDate(old.dueDate);
+      const createdAt = old.createdAt && !Number.isNaN(Date.parse(old.createdAt)) ? new Date(old.createdAt) : new Date();
+      const completedAt = old.completedAt && !Number.isNaN(Date.parse(old.completedAt)) ? new Date(old.completedAt) : (status === 'Done' ? createdAt : null);
+      await client.query(
+        `INSERT INTO tasks (id,title,notes,assigned_to,assigned_to_name,priority,due_date,status,created_by,created_by_name,created_at,completed_at,metadata)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb) ON CONFLICT (id) DO NOTHING`,
+        [String(old.id), String(old.title).trim().slice(0,140), String(old.notes || '').slice(0,2000), Number.isSafeInteger(assigned) && assigned > 0 ? assigned : null,
+         String(old.assignedToName || ''), priority, dueDate, status, Number.isSafeInteger(creator) && creator > 0 ? creator : null,
+         String(old.createdByName || ''), createdAt, completedAt, JSON.stringify(old)]
+      );
+      migrated++;
+    }
+    await client.query("INSERT INTO app_meta (key,value) VALUES ('tasks_relational_migration_v1','done') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value");
+    await client.query("COMMIT");
+    console.log(`Task migration complete: ${migrated} legacy task(s) imported; ${skipped} invalid row(s) skipped. Original JSONB snapshot retained.`);
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // Emergency: Owner password bhulay to Render ma OWNER_RESET_PASSWORD set karo
@@ -741,7 +833,8 @@ async function loadData() {
     festivalOrders: Array.isArray(raw.festivalOrders) ? raw.festivalOrders : [],
     waTemplates: Array.isArray(raw.waTemplates) ? raw.waTemplates : [],
     waLog: Array.isArray(raw.waLog) ? raw.waLog : [],
-    tasks: Array.isArray(raw.tasks) ? raw.tasks : []
+    // Tasks live only in the relational tasks table after migration.
+    tasks: []
   };
 
   // One-time migration: make sure the "Nasto" expense category exists on
@@ -762,8 +855,15 @@ async function loadData() {
 
 async function saveData(data) {
   reconcileClients(data);
-  await extractInlineFiles(data, dbq());
-  await dbq().query("UPDATE app_data SET data = $1 WHERE id = $2", [data, ROW_ID]);
+  const db = dbq();
+  // Keep the original JSONB task array as a recovery snapshot. Relational tasks
+  // are the live source of truth, but unrelated app_data saves must not erase it.
+  const legacy = await db.query("SELECT data->'tasks' AS legacy_tasks FROM app_data WHERE id = $1", [ROW_ID]);
+  const persisted = { ...data };
+  if (Array.isArray(legacy.rows[0]?.legacy_tasks)) persisted.tasks = legacy.rows[0].legacy_tasks;
+  else delete persisted.tasks;
+  await extractInlineFiles(persisted, db);
+  await db.query("UPDATE app_data SET data = $1 WHERE id = $2", [persisted, ROW_ID]);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -841,11 +941,15 @@ async function runBackup(kind, client = pool) {
   const onConflict = kind === "auto"
     ? "DO NOTHING"
     : "DO UPDATE SET data = EXCLUDED.data, size = EXCLUDED.size, created_at = now()";
+  const base = await client.query("SELECT data FROM app_data WHERE id = $1", [ROW_ID]);
+  const snapshot = base.rows[0]?.data || {};
+  const taskRows = await client.query("SELECT * FROM tasks ORDER BY created_at");
+  snapshot.tasks = taskRows.rows.map(taskOut);
+  const snapshotJson = JSON.stringify(snapshot);
   await client.query(
-    `INSERT INTO app_backups (day, kind, size, data)
-       SELECT $1::date, $2, octet_length(data::text), data FROM app_data WHERE id = $3
+    `INSERT INTO app_backups (day, kind, size, data) VALUES ($1::date,$2,$3,$4::jsonb)
      ON CONFLICT (day, kind) ${onConflict}`,
-    [istDay(), kind, ROW_ID]
+    [istDay(), kind, Buffer.byteLength(snapshotJson), snapshotJson]
   );
   if (kind === "auto") {
     await client.query(
@@ -2171,8 +2275,11 @@ app.use("/api", async (req, res, next) => {
     (async () => {
       try {
         if (res.statusCode < 400) {
-          const a = buildActivity(req, res, before, relPath);
-          await logActivity(client, req.user, a.action, a.entity, a.entityId, `${req.user.name}: ${a.summary}`, a.details);
+          // Task handlers write their own detailed activity rows within dbContext.
+          if (!/^\/tasks(?:\/|$)/.test(relPath)) {
+            const a = buildActivity(req, res, before, relPath);
+            await logActivity(client, req.user, a.action, a.entity, a.entityId, `${req.user.name}: ${a.summary}`, a.details);
+          }
           await finish(true);
         } else {
           await finish(false);
@@ -3662,123 +3769,180 @@ app.get("/api/backups/:id/download", async (req, res) => {
 });
 
 /* ---------------------------------------------------------------------- */
-/* Team tasks ("mane assign thayela kaam")                                */
+/* Team tasks — relational PostgreSQL implementation                      */
 /* ---------------------------------------------------------------------- */
 
-const TASK_PRIORITIES = ["High", "Medium", "Low"];
+const TASK_PRIORITIES = ["Urgent", "High", "Medium", "Low"];
+const TASK_STATUSES = ["Open", "In Progress", "Review", "Done"];
 const isOwnerOrManager = (role) => role === "owner" || role === "manager";
-const taskToday = () => new Date().toISOString().slice(0, 10);
+const taskToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
-function taskVisible(t, user) {
-  return isOwnerOrManager(user.role) || t.assignedTo === String(user.id) || t.createdBy === String(user.id);
+function normalizeTaskDate(value) {
+  if (value == null || value === "") return null;
+  const text = String(value).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
+  const [year, month, day] = text.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? text : null;
 }
 
-function taskOut(t) {
-  const overdue = t.status === "Open" && !!t.dueDate && t.dueDate < taskToday();
-  return { ...t, overdue };
+function taskOut(row) {
+  const dueDate = row.due_date ? String(row.due_date).slice(0, 10) : "";
+  const status = row.status || "Open";
+  const completedAt = row.completed_at ? new Date(row.completed_at).toISOString() : "";
+  return {
+    id: row.id,
+    title: row.title,
+    notes: row.notes || "",
+    assignedTo: row.assigned_to == null ? "" : String(row.assigned_to),
+    assignedToName: row.assigned_to_name || "",
+    priority: row.priority || "Medium",
+    dueDate,
+    status,
+    createdBy: row.created_by == null ? "" : String(row.created_by),
+    createdByName: row.created_by_name || "",
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : "",
+    completedAt,
+    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : "",
+    overdue: status !== "Done" && !!dueDate && dueDate < taskToday()
+  };
 }
+
+function taskCanSee(row, user) {
+  return isOwnerOrManager(user.role) || Number(row.assigned_to) === Number(user.id) || Number(row.created_by) === Number(user.id);
+}
+
+app.get("/api/task-assignees", async (req, res) => {
+  try {
+    const { rows } = await pool.query("SELECT id, name, role FROM users WHERE active = TRUE ORDER BY name");
+    res.json(rows);
+  } catch (err) {
+    console.error("Task assignee load failed:", err.message);
+    res.status(500).json({ error: "Team members load nathi thai shakya." });
+  }
+});
 
 app.get("/api/tasks", async (req, res) => {
   try {
-    const d = await loadData();
-    const mine = (d.tasks || []).filter((t) => taskVisible(t, req.user)).map(taskOut);
-    mine.sort((a, b) => (a.status === b.status ? (a.dueDate || "9999").localeCompare(b.dueDate || "9999") : a.status === "Open" ? -1 : 1));
-    res.json(mine);
+    const { rows } = await pool.query(`
+      SELECT * FROM tasks
+      WHERE $1::boolean OR assigned_to = $2 OR created_by = $2
+      ORDER BY CASE status WHEN 'Open' THEN 1 WHEN 'In Progress' THEN 2 WHEN 'Review' THEN 3 ELSE 4 END,
+               due_date NULLS LAST, created_at DESC
+    `, [isOwnerOrManager(req.user.role), req.user.id]);
+    res.json(rows.map(taskOut));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error("Task list failed:", err.message);
+    res.status(500).json({ error: "Tasks load nathi thai shakya." });
   }
 });
 
 app.post("/api/tasks", async (req, res) => {
   try {
+    const db = dbq();
     const b = req.body || {};
     const title = cleanText(b.title).slice(0, 140);
     if (!title) return res.status(400).json({ error: "Task nu title joie." });
-    const assignedTo = cleanText(b.assignedTo);
-    if (!assignedTo) return res.status(400).json({ error: "Task kone assign karvu che te chuno." });
-    const { rows } = await pool.query("SELECT id, name FROM users WHERE id = $1 AND active = TRUE", [assignedTo]);
-    if (!rows[0]) return res.status(400).json({ error: "Aa team member active nathi ke malyo nahi." });
+    const assignedId = Number(b.assignedTo);
+    if (!Number.isSafeInteger(assignedId) || assignedId < 1) return res.status(400).json({ error: "Task kone assign karvu che te chuno." });
+    const member = await db.query("SELECT id, name FROM users WHERE id = $1 AND active = TRUE", [assignedId]);
+    if (!member.rows[0]) return res.status(400).json({ error: "Aa team member active nathi ke malyo nahi." });
     const priority = TASK_PRIORITIES.includes(b.priority) ? b.priority : "Medium";
-    const task = {
-      id: "TSK-" + crypto.randomBytes(5).toString("hex"),
-      title,
-      notes: cleanText(b.notes).slice(0, 2000),
-      assignedTo: String(rows[0].id),
-      assignedToName: rows[0].name,
-      priority,
-      dueDate: cleanText(b.dueDate).slice(0, 10),
-      status: "Open",
-      createdBy: String(req.user.id),
-      createdByName: req.user.name,
-      createdAt: new Date().toISOString(),
-      completedAt: ""
-    };
-    const d = await loadData();
-    d.tasks.push(task);
-    await saveData(d);
-    await logActivity(pool, req.user, "task_created", "task", task.id, `${req.user.name} assigned "${title}" to ${rows[0].name}`, null);
-    res.status(201).json(taskOut(task));
+    const status = TASK_STATUSES.includes(b.status) ? b.status : "Open";
+    if (b.dueDate && !normalizeTaskDate(b.dueDate)) return res.status(400).json({ error: "Due date valid nathi." });
+    const dueDate = normalizeTaskDate(b.dueDate);
+    const id = "TSK-" + crypto.randomBytes(5).toString("hex");
+    const completedAt = status === "Done" ? new Date() : null;
+    const { rows } = await db.query(`
+      INSERT INTO tasks (id,title,notes,assigned_to,assigned_to_name,priority,due_date,status,created_by,created_by_name,completed_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *
+    `, [id, title, cleanText(b.notes).slice(0, 2000), member.rows[0].id, member.rows[0].name, priority, dueDate, status, req.user.id, req.user.name, completedAt]);
+    await logActivity(db, req.user, "task_created", "task", id, `${req.user.name} assigned "${title}" to ${member.rows[0].name}`, { status, priority, dueDate });
+    res.status(201).json(taskOut(rows[0]));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error("Task create failed:", err.message);
+    res.status(500).json({ error: "Task create nathi thayu." });
   }
 });
 
 app.put("/api/tasks/:id", async (req, res) => {
   try {
-    const d = await loadData();
-    const t = d.tasks.find((x) => x.id === req.params.id);
-    if (!t) return res.status(404).json({ error: "Task malyu nahi." });
-    const canEditAll = isOwnerOrManager(req.user.role) || t.createdBy === String(req.user.id);
+    const db = dbq();
+    const found = await db.query("SELECT * FROM tasks WHERE id = $1 FOR UPDATE", [req.params.id]);
+    const current = found.rows[0];
+    if (!current) return res.status(404).json({ error: "Task malyu nahi." });
+    if (!taskCanSee(current, req.user)) return res.status(403).json({ error: "Aa task tamaru nathi." });
     const b = req.body || {};
+    const canEditAll = isOwnerOrManager(req.user.role) || Number(current.created_by) === Number(req.user.id);
+    const hasDetails = ["title", "notes", "priority", "dueDate", "assignedTo"].some((key) => b[key] !== undefined);
+    if (hasDetails && !canEditAll) return res.status(403).json({ error: "Aa task tame edit nathi kari shakta, matra status badli shako." });
 
-    if (canEditAll) {
-      if (b.title !== undefined) {
-        const title = cleanText(b.title).slice(0, 140);
-        if (!title) return res.status(400).json({ error: "Task nu title joie." });
-        t.title = title;
-      }
-      if (b.notes !== undefined) t.notes = cleanText(b.notes).slice(0, 2000);
-      if (b.priority !== undefined && TASK_PRIORITIES.includes(b.priority)) t.priority = b.priority;
-      if (b.dueDate !== undefined) t.dueDate = cleanText(b.dueDate).slice(0, 10);
-      if (b.assignedTo !== undefined && String(b.assignedTo) !== t.assignedTo) {
-        const { rows } = await pool.query("SELECT id, name FROM users WHERE id = $1 AND active = TRUE", [b.assignedTo]);
-        if (!rows[0]) return res.status(400).json({ error: "Aa team member active nathi ke malyo nahi." });
-        t.assignedTo = String(rows[0].id);
-        t.assignedToName = rows[0].name;
-      }
-    } else if (!(b.title === undefined && b.notes === undefined && b.priority === undefined && b.dueDate === undefined && b.assignedTo === undefined)) {
-      return res.status(403).json({ error: "Aa task tame edit nathi kari shakta, matra status badli shako." });
+    const title = b.title === undefined ? current.title : cleanText(b.title).slice(0, 140);
+    if (!title) return res.status(400).json({ error: "Task nu title joie." });
+    const notes = b.notes === undefined ? current.notes : cleanText(b.notes).slice(0, 2000);
+    const priority = b.priority === undefined ? current.priority : b.priority;
+    if (!TASK_PRIORITIES.includes(priority)) return res.status(400).json({ error: "Priority khoti che." });
+    if (b.dueDate !== undefined && b.dueDate && !normalizeTaskDate(b.dueDate)) return res.status(400).json({ error: "Due date valid nathi." });
+    const dueDate = b.dueDate === undefined ? (current.due_date ? String(current.due_date).slice(0, 10) : null) : normalizeTaskDate(b.dueDate);
+
+    let assignee = current.assigned_to;
+    let assigneeName = current.assigned_to_name;
+    if (b.assignedTo !== undefined && String(b.assignedTo) !== String(current.assigned_to)) {
+      const assignedId = Number(b.assignedTo);
+      if (!Number.isSafeInteger(assignedId) || assignedId < 1) return res.status(400).json({ error: "Assignee valid nathi." });
+      const member = await db.query("SELECT id, name FROM users WHERE id = $1 AND active = TRUE", [assignedId]);
+      if (!member.rows[0]) return res.status(400).json({ error: "Aa team member active nathi ke malyo nahi." });
+      assignee = member.rows[0].id;
+      assigneeName = member.rows[0].name;
     }
 
-    if (b.status !== undefined) {
-      if (!taskVisible(t, req.user)) return res.status(403).json({ error: "Aa task tamaru nathi." });
-      if (!["Open", "Done"].includes(b.status)) return res.status(400).json({ error: "Status khotu che." });
-      t.status = b.status;
-      t.completedAt = b.status === "Done" ? new Date().toISOString() : "";
-    }
-
-    await saveData(d);
-    await logActivity(pool, req.user, "task_updated", "task", t.id, `${req.user.name} updated task "${t.title}"`, null);
-    res.json(taskOut(t));
+    const status = b.status === undefined ? current.status : b.status;
+    if (!TASK_STATUSES.includes(status)) return res.status(400).json({ error: "Status khotu nathi." });
+    const completedAt = status === "Done" ? (current.completed_at || new Date()) : null;
+    const { rows } = await db.query(`
+      UPDATE tasks SET title=$1, notes=$2, priority=$3, due_date=$4, assigned_to=$5, assigned_to_name=$6,
+        status=$7, completed_at=$8, updated_at=now()
+      WHERE id=$9 RETURNING *
+    `, [title, notes, priority, dueDate, assignee, assigneeName, status, completedAt, req.params.id]);
+    await logActivity(db, req.user, "task_updated", "task", current.id, `${req.user.name} updated task "${title}"`, { status, priority, dueDate });
+    res.json(taskOut(rows[0]));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error("Task update failed:", err.message);
+    res.status(500).json({ error: "Task update nathi thayu." });
   }
 });
 
 app.delete("/api/tasks/:id", async (req, res) => {
   try {
-    const d = await loadData();
-    const t = d.tasks.find((x) => x.id === req.params.id);
-    if (!t) return res.status(404).json({ error: "Task malyu nahi." });
-    if (!(isOwnerOrManager(req.user.role) || t.createdBy === String(req.user.id))) {
+    const db = dbq();
+    const found = await db.query("SELECT * FROM tasks WHERE id = $1 FOR UPDATE", [req.params.id]);
+    const task = found.rows[0];
+    if (!task) return res.status(404).json({ error: "Task malyu nahi." });
+    if (!(isOwnerOrManager(req.user.role) || Number(task.created_by) === Number(req.user.id))) {
       return res.status(403).json({ error: "Aa task tame delete nathi kari shakta." });
     }
-    d.tasks = d.tasks.filter((x) => x.id !== t.id);
-    await saveData(d);
-    await logActivity(pool, req.user, "task_deleted", "task", t.id, `${req.user.name} deleted task "${t.title}"`, null);
+    await db.query("DELETE FROM tasks WHERE id = $1", [req.params.id]);
+    await logActivity(db, req.user, "task_deleted", "task", task.id, `${req.user.name} deleted task "${task.title}"`, null);
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error("Task delete failed:", err.message);
+    res.status(500).json({ error: "Task delete nathi thayu." });
+  }
+});
+
+app.get("/api/tasks/:id/activity", async (req, res) => {
+  try {
+    const task = (await pool.query("SELECT * FROM tasks WHERE id = $1", [req.params.id])).rows[0];
+    if (!task) return res.status(404).json({ error: "Task malyu nahi." });
+    if (!taskCanSee(task, req.user)) return res.status(403).json({ error: "Aa task ni activity jovani permission nathi." });
+    const { rows } = await pool.query(
+      "SELECT id, at, user_name, action, summary FROM activity_log WHERE entity = 'task' AND entity_id = $1 ORDER BY id DESC LIMIT 30",
+      [req.params.id]
+    );
+    res.json(rows);
+  } catch (err) {
+    console.error("Task activity load failed:", err.message);
+    res.status(500).json({ error: "Task activity load nathi thai." });
   }
 });
 
@@ -3887,8 +4051,32 @@ app.get("/api/export/leads-csv", async (req, res) => {
 /* Backup / Restore                                                       */
 /* ---------------------------------------------------------------------- */
 
+async function restoreTasksFromBackup(list, db = dbq()) {
+  // Called from /api/restore inside the existing request transaction.
+  await db.query("DELETE FROM tasks");
+  for (const t of (Array.isArray(list) ? list : [])) {
+    if (!t || !t.id || !String(t.title || "").trim()) continue;
+    const assigned = Number(t.assignedTo);
+    const creator = Number(t.createdBy);
+    const status = TASK_STATUSES.includes(t.status) ? t.status : "Open";
+    const priority = TASK_PRIORITIES.includes(t.priority) ? t.priority : "Medium";
+    const dueDate = normalizeTaskDate(t.dueDate);
+    await db.query(`INSERT INTO tasks (id,title,notes,assigned_to,assigned_to_name,priority,due_date,status,created_by,created_by_name,created_at,completed_at,metadata)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)`, [
+      String(t.id), String(t.title).slice(0, 140), String(t.notes || "").slice(0, 2000),
+      Number.isSafeInteger(assigned) && assigned > 0 ? assigned : null, String(t.assignedToName || ""), priority, dueDate, status,
+      Number.isSafeInteger(creator) && creator > 0 ? creator : null, String(t.createdByName || ""),
+      t.createdAt && !Number.isNaN(Date.parse(t.createdAt)) ? new Date(t.createdAt) : new Date(),
+      t.completedAt && !Number.isNaN(Date.parse(t.completedAt)) ? new Date(t.completedAt) : null,
+      JSON.stringify(t)
+    ]);
+  }
+}
+
 app.get("/api/backup", async (req, res) => {
   const data = await loadData();
+  const taskRows = await pool.query("SELECT * FROM tasks ORDER BY created_at");
+  data.tasks = taskRows.rows.map(taskOut);
   res.setHeader("Content-Type", "application/json");
   res.setHeader("Content-Disposition", `attachment; filename="payflow-backup-${Date.now()}.json"`);
   res.send(JSON.stringify(data, null, 2));
@@ -3927,7 +4115,10 @@ app.post("/api/restore", upload.single("backupFile"), reenterDb, async (req, res
       waLog: Array.isArray(parsed.waLog) ? parsed.waLog : [],
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : []
     };
+    const restoredTasks = restored.tasks;
+    restored.tasks = []; // relational table is the single source of truth
     await saveData(restored);
+    await restoreTasksFromBackup(restoredTasks);
     res.json({ success: true, message: "Backup restored successfully" });
   } catch (err) {
     res.status(500).json({ error: "Invalid backup file: " + err.message });

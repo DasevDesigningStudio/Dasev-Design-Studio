@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",
-    "@capacitor/cli": "^8.6.0",
     "@capacitor/core": "^8.6.0",
     "express": "^4.22.2",
     "multer": "^1.4.5-lts.1",
@@ -26,5 +25,8 @@
   "bugs": {
     "url": "https://github.com/DasevDesigningStudio/Dasev-Design-Studio/issues"
   },
-  "homepage": "https://github.com/DasevDesigningStudio/Dasev-Design-Studio#readme"
+  "homepage": "https://github.com/DasevDesigningStudio/Dasev-Design-Studio#readme",
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.0"
+  }
 }
