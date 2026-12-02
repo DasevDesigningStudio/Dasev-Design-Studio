@@ -2242,3 +2242,161 @@ body { overflow-x: hidden; max-width: 100vw; }
     flex-direction: column;
   }
 }
+
+
+
+/* =========================================================================
+   COMPACT SIDEBAR — fit navigation without visible inner scrollbars
+   ========================================================================= */
+.sidebar {
+  padding: 14px 12px;
+  overflow: hidden;
+}
+
+.sidebar-brand {
+  padding: 4px 8px 12px;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.brand-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  font-size: 15px;
+}
+
+.brand-name {
+  font-size: 14px;
+  line-height: 1.12;
+}
+
+.brand-sub {
+  font-size: 9px;
+  letter-spacing: .1em;
+}
+
+.sidebar-nav {
+  min-height: 0;
+  margin-top: 2px;
+  gap: 1px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.nav-item {
+  min-height: 32px;
+  padding: 6px 10px;
+  gap: 9px;
+  font-size: 12px;
+  line-height: 1.2;
+  border-radius: 10px;
+}
+
+.nav-item i {
+  width: 16px;
+  font-size: 13px;
+}
+
+.nav-group-label {
+  padding: 8px 10px 2px;
+  font-size: 9px;
+  letter-spacing: .12em;
+  line-height: 1.2;
+}
+
+.nav-sub {
+  gap: 1px;
+  margin-left: 8px;
+  padding-left: 6px;
+}
+
+.nav-sub-label {
+  gap: 8px;
+  padding: 5px 9px 1px;
+  font-size: 10.5px;
+}
+
+.nav-deep {
+  margin-left: 8px;
+  font-size: 11.5px;
+}
+
+.sidebar-footer {
+  flex-shrink: 0;
+  padding-top: 8px;
+  margin-top: 5px;
+}
+
+.user-card {
+  gap: 8px;
+  padding: 7px 9px;
+  margin-bottom: 4px;
+}
+
+.user-avatar {
+  width: 27px;
+  height: 27px;
+  font-size: 12px;
+}
+
+.user-meta strong {
+  font-size: 11.5px;
+}
+
+.user-meta span {
+  font-size: 10px;
+}
+
+.sidebar-agency {
+  padding: 7px 10px 1px;
+  font-size: 10px;
+}
+
+.logout-btn {
+  min-height: 30px;
+}
+
+/* Keep the sidebar usable on shorter laptop screens without showing a scrollbar. */
+@media (max-height: 820px) {
+  .sidebar {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .sidebar-brand {
+    padding-bottom: 8px;
+  }
+
+  .nav-item {
+    min-height: 29px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+    font-size: 11.5px;
+  }
+
+  .nav-group-label {
+    padding-top: 6px;
+  }
+
+  .sidebar-footer {
+    padding-top: 6px;
+    margin-top: 3px;
+  }
+}
+
+/* Prevent a horizontal scrollbar from appearing inside the sidebar. */
+.sidebar,
+.sidebar-nav,
+.sidebar-footer {
+  max-width: 100%;
+  min-width: 0;
+}
