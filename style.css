@@ -2400,3 +2400,33 @@ body { overflow-x: hidden; max-width: 100vw; }
   max-width: 100%;
   min-width: 0;
 }
+
+
+/* Dashboard: keep all seven summary cards in one row on wide screens. */
+@media (min-width: 1500px) {
+  .stat-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .stat-grid .stat-card {
+    min-width: 0;
+    padding: 16px 14px;
+    gap: 10px;
+  }
+
+  .stat-grid .stat-icon {
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
+  }
+
+  .stat-grid .stat-label {
+    font-size: 10px;
+    line-height: 1.25;
+  }
+
+  .stat-grid .stat-value {
+    font-size: 19px;
+  }
+}
