@@ -2413,6 +2413,28 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   function initExportButtons() {
+    // Export layout toggle (Cards / List). This only changes presentation;
+    // all existing export actions and their data remain untouched.
+    const exportGrid = $("#exportGrid");
+    const cardViewBtn = $("#exportCardViewBtn");
+    const listViewBtn = $("#exportListViewBtn");
+
+    const setExportLayout = (layout) => {
+      if (!exportGrid) return;
+      const isList = layout === "list";
+      exportGrid.classList.toggle("is-list", isList);
+      cardViewBtn?.classList.toggle("btn-primary", !isList);
+      cardViewBtn?.classList.toggle("btn-outline", isList);
+      listViewBtn?.classList.toggle("btn-primary", isList);
+      listViewBtn?.classList.toggle("btn-outline", !isList);
+      cardViewBtn?.setAttribute("aria-pressed", String(!isList));
+      listViewBtn?.setAttribute("aria-pressed", String(isList));
+    };
+
+    cardViewBtn?.addEventListener("click", () => setExportLayout("cards"));
+    listViewBtn?.addEventListener("click", () => setExportLayout("list"));
+    setExportLayout("cards");
+
     $("#exportExcelBtn").addEventListener("click", () => {
       if (typeof XLSX === "undefined") { showToast("Excel library not loaded", "error"); return; }
       const paymentRows = state.payments.map((p) => ({

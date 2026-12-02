@@ -2120,3 +2120,125 @@ body { overflow-x: hidden; max-width: 100vw; }
     min-height: 44px;
   }
 }
+
+/* EXPORT PAGE REDESIGN */
+#view-export .export-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+#view-export .export-view-toggle {
+  display: flex;
+  gap: 8px;
+}
+
+#view-export .export-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+}
+
+#view-export .export-card {
+  min-width: 0;
+  min-height: 190px;
+  padding: 17px;
+  gap: 13px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+}
+
+#view-export .export-card h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 750;
+}
+
+#view-export .export-card > .btn,
+#view-export .export-actions {
+  width: 100%;
+}
+
+#view-export .export-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#view-export .export-actions .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+#view-export .export-custom-range {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+#view-export .export-custom-range label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+#view-export .export-custom-range input {
+  width: 100%;
+  min-width: 0;
+}
+
+/* LIST VIEW */
+#view-export .export-grid.is-list {
+  grid-template-columns: 1fr;
+}
+
+#view-export .export-grid.is-list .export-card {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 48px minmax(130px, 1fr) minmax(180px, 2fr);
+  align-items: center;
+}
+
+#view-export .export-grid.is-list .export-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+#view-export .export-grid.is-list .export-actions .btn {
+  width: auto;
+}
+
+@media (max-width: 1200px) {
+  #view-export .export-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  #view-export .export-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #view-export .export-grid.is-list .export-card {
+    grid-template-columns: 42px 1fr;
+  }
+
+  #view-export .export-grid.is-list .export-card > *:not(.export-icon):not(h3) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 480px) {
+  #view-export .export-grid {
+    grid-template-columns: 1fr;
+  }
+
+  #view-export .export-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
