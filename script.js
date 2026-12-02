@@ -5521,12 +5521,28 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   function taskRenderList(list) {
-    const sections = ["Open","In Progress","Review","Done"];
-    return `<div class="task-cols-inner">${sections.map(status => {
-      const items = list.filter(t => t.status === status);
-      const lateCount = items.filter(t => t.overdue).length;
-      return `<section class="task-col"><div class="task-col-head"><h3>${status}</h3><span>${items.length}${lateCount ? ` · ${lateCount} overdue` : ""}</span></div><div class="task-list">${items.map(taskCard).join("") || `<div class="task-empty">No ${status.toLowerCase()} tasks.</div>`}</div></section>`;
-    }).join("")}</div>`;
+    if (!list.length) {
+      return `<div class="task-table-empty"><i class="fa-solid fa-clipboard-check"></i><strong>No tasks found</strong><span>Try changing the filters or create a new task.</span></div>`;
+    }
+    const rows = list.map(t => `<tr class="${t.overdue ? "is-overdue" : ""}" data-task-row="${escapeHtml(t.id)}">
+      <td class="task-table-title">
+        <button type="button" class="task-title-open" data-task-open="${escapeHtml(t.id)}">${escapeHtml(t.title)}</button>
+        ${t.notes ? `<small>${escapeHtml(t.notes)}</small>` : ""}
+        ${t.overdue ? `<span class="task-overdue-tag">Overdue</span>` : ""}
+      </td>
+      <td><span class="task-pri ${taskPriClass(t.priority)}">${escapeHtml(t.priority || "Medium")}</span></td>
+      <td>${taskStatusSelect(t)}</td>
+      <td>${escapeHtml(t.createdByName || "—")}</td>
+      <td><span class="task-assignee-cell"><i class="fa-regular fa-user"></i>${escapeHtml(t.assignedToName || "Unassigned")}</span></td>
+      <td class="${t.overdue ? "task-due-late" : ""}">${t.dueDate ? escapeHtml(fmtDate(t.dueDate)) : "—"}</td>
+      <td><button type="button" class="task-row-view" data-task-open="${escapeHtml(t.id)}" aria-label="View ${escapeHtml(t.title)}" title="View task"><i class="fa-regular fa-eye"></i></button></td>
+    </tr>`).join("");
+    return `<div class="task-table-wrap">
+      <table class="task-data-table">
+        <thead><tr><th>Title</th><th>Priority</th><th>Status</th><th>Requested by</th><th>Assigned to</th><th>Due date</th><th aria-label="Actions"></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
   }
 
   function taskRenderKanban(list) {

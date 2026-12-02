@@ -2430,3 +2430,101 @@ body { overflow-x: hidden; max-width: 100vw; }
     font-size: 19px;
   }
 }
+
+/* ==========================================================================
+   AgencyOS — My Tasks table layout
+   Append this block to style.css (root and www copies).
+   ========================================================================== */
+#view-tasks .task-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  background: var(--card, #fff);
+  border: 1px solid var(--border, #e5eaee);
+  border-radius: 16px;
+  box-shadow: 0 2px 8px rgba(16, 36, 48, .04);
+}
+#view-tasks .task-data-table {
+  width: 100%;
+  min-width: 820px;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+#view-tasks .task-data-table th {
+  padding: 13px 15px;
+  background: var(--primary, #159688);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .045em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+#view-tasks .task-data-table th:first-child { border-radius: 14px 0 0 0; }
+#view-tasks .task-data-table th:last-child { border-radius: 0 14px 0 0; }
+#view-tasks .task-data-table td {
+  padding: 12px 15px;
+  border-bottom: 1px solid var(--border, #edf0f2);
+  color: var(--text, #24333b);
+  font-size: 13px;
+  vertical-align: middle;
+}
+#view-tasks .task-data-table tbody tr:last-child td { border-bottom: 0; }
+#view-tasks .task-data-table tbody tr:hover { background: var(--surface, #f7fafb); }
+#view-tasks .task-data-table tbody tr.is-overdue { background: rgba(239, 68, 68, .035); }
+#view-tasks .task-table-title { min-width: 210px; }
+#view-tasks .task-title-open {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text, #17252d);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+#view-tasks .task-title-open:hover { color: var(--primary, #13877c); }
+#view-tasks .task-table-title small {
+  display: block;
+  max-width: 320px;
+  margin-top: 4px;
+  color: var(--text-muted, #82919a);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#view-tasks .task-assignee-cell { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+#view-tasks .task-assignee-cell i { color: var(--text-muted, #82919a); }
+#view-tasks .task-row-view {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--border, #e5eaee);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted, #71818a);
+  cursor: pointer;
+}
+#view-tasks .task-row-view:hover { color: var(--primary, #13877c); border-color: var(--primary, #13877c); }
+#view-tasks .task-table-empty {
+  min-height: 190px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-muted, #82919a);
+  text-align: center;
+}
+#view-tasks .task-table-empty i { font-size: 28px; color: #9aabb2; }
+#view-tasks .task-table-empty strong { color: var(--text, #24333b); font-size: 14px; }
+#view-tasks .task-table-empty span { font-size: 12px; }
+#view-tasks .task-data-table .task-status-select { min-width: 112px; max-width: 145px; }
+@media (max-width: 720px) {
+  #view-tasks .task-table-wrap { border-radius: 12px; }
+  #view-tasks .task-data-table th,
+  #view-tasks .task-data-table td { padding: 10px 11px; }
+}
