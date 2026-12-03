@@ -82,7 +82,8 @@ body[data-theme="teal"]   { --accent: #12756c; --accent-dark: #0a2e2c; --accent-
    Reset & base
    ========================================================================= */
 * { box-sizing: border-box; }
-html, body { height: 100%; }
+html { min-height: 100%; background: var(--bg); }
+body { min-height: 100%; }
 body {
   margin: 0;
   font-family: var(--font-body);
@@ -1519,8 +1520,8 @@ body.no-money .cl-money { display: none; }/* Work module */
    MOBILE FIX: iOS/WebView auto-zoom on input focus + modal overflow
    (inputs smaller than 16px make iOS zoom the page and shift it sideways)
    ========================================================================= */
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overflow-x: hidden; }
-body { overflow-x: hidden; max-width: 100vw; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overflow-x: clip; }
+body { overflow-x: hidden; overflow-x: clip; max-width: 100%; }
 
 @media (max-width: 900px), (pointer: coarse) {
   input, select, textarea,
