@@ -5939,166 +5939,515 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   /* ---- Team management (Owner only, inside Settings) ---- */
   async function renderTeamCard() {
     if (!state.me || state.me.role !== "owner") return;
+    const settingsHost = $("#view-settings .settings-shell") || $("#view-settings");
     let card = $("#teamCard");
     if (!card) {
       card = document.createElement("div");
       card.id = "teamCard";
-      card.className = "card";
-      card.style.margin = "16px 0";
-      card.style.padding = "20px";
-      $("#view-settings").appendChild(card);
+      card.className = "settings-admin-stack";
+      settingsHost.appendChild(card);
     }
     let users = [];
-    try { users = await Api.getUsers(); } catch (err) { card.innerHTML = `<h3>Team</h3><p>Load na thayu: ${escapeHtml(err.message)}</p>`; return; }
+    try { users = await Api.getUsers(); }
+    catch (err) {
+      card.innerHTML = `<section class="card settings-panel"><h3>Team Management</h3><p class="view-subtitle">Could not load team members: ${escapeHtml(err.message)}</p></section>`;
+      return;
+    }
+
+    const getInitials = (name) => {
+      const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+      if (!parts.length) return "?";
+      return parts.length === 1 ? parts[0].slice(0, 2).toUpperCase() : (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    };
     const opts = (sel) => TEAM_ROLES.map((r) => `<option value="${r}" ${r === sel ? "selected" : ""}>${ROLE_LABEL[r]}</option>`).join("");
+
     const rows = users.map((u) => {
       const locked = u.role === "owner" || u.id === state.me.id;
+      const roleName = u.assigned_role_name || ROLE_LABEL[u.role] || u.role;
+      const roleSource = u.role === "owner" ? "Workspace owner" : u.role_id ? "Assigned role" : "Legacy role";
+      const roleBadgeClass = u.role === "owner" ? "is-owner" : u.role_id ? "is-custom" : "is-legacy";
+      const statusHtml = u.active
+        ? `<span class="status-pill is-active"><span class="status-dot"></span>Active</span>`
+        : `<span class="status-pill is-disabled"><span class="status-dot"></span>Disabled</span>`;
+      const pwPendingHtml = u.must_change_password
+        ? `<span class="status-sub-badge"><i class="fa-solid fa-key"></i> Password reset pending</span>`
+        : "";
+      const actionsHtml = locked
+        ? `<span class="team-locked-pill"><i class="fa-solid fa-lock"></i> Protected</span>`
+        : `<div class="team-actions-group">
+            <button type="button" class="btn btn-sm team-action-btn team-access" title="Configure role and client scope"><i class="fa-solid fa-shield-halved"></i><span>Access Setup</span></button>
+            <button type="button" class="btn btn-sm team-action-btn ${u.active ? "is-disable" : "is-enable"} team-toggle"><i class="fa-solid ${u.active ? "fa-user-slash" : "fa-user-check"}"></i><span>${u.active ? "Disable" : "Enable"}</span></button>
+            <button type="button" class="btn btn-sm team-action-btn team-reset"><i class="fa-solid fa-key"></i><span>Reset Password</span></button>
+          </div>`;
       return `<tr data-uid="${u.id}">
-        <td><b>${escapeHtml(u.name)}</b><br><small style="color:var(--text-muted)">${escapeHtml(u.email)}</small></td>
-        <td>${escapeHtml(u.assigned_role_name || ROLE_LABEL[u.role] || u.role)}<br><small style="color:var(--text-muted)">${u.role_id ? "Assigned permission template / custom role" : "Legacy role permissions"}</small></td>
-        <td>${u.active ? "Active" : "<span style='color:var(--danger)'>Disabled</span>"}${u.must_change_password ? "<br><small>Navo password baki</small>" : ""}</td>
-        <td>${locked ? "" : `<button class="btn btn-ghost btn-sm team-access">Access setup</button> <button class="btn btn-ghost btn-sm team-toggle">${u.active ? "Disable" : "Enable"}</button> <button class="btn btn-ghost btn-sm team-reset">Reset password</button>`}</td>
+        <td>
+          <div class="team-member-cell">
+            <span class="team-avatar">${escapeHtml(getInitials(u.name))}</span>
+            <div class="team-member-info">
+              <div class="team-member-name">${escapeHtml(u.name)}${u.id === state.me.id ? ' <span class="team-you-tag">You</span>' : ""}</div>
+            </div>
+          </div>
+        </td>
+        <td><span class="team-email">${escapeHtml(u.email)}</span></td>
+        <td>
+          <div class="team-role-cell">
+            <span class="role-badge ${roleBadgeClass}">${escapeHtml(roleName)}</span>
+            <small>${roleSource}</small>
+          </div>
+        </td>
+        <td><div class="team-status-cell">${statusHtml}${pwPendingHtml}</div></td>
+        <td class="team-actions-col">${actionsHtml}</td>
       </tr>`;
     }).join("");
+
     card.innerHTML = `
-      <h3 style="margin:0 0 4px">Team</h3>
-      <p style="margin:0 0 12px;color:var(--text-muted)">Darek member nu potanu login. Role pramane access male che. <a href="/activity" target="_blank">Activity log jovo</a></p>
-      <div id="teamNotice"></div>
-      <table class="data-table" style="width:100%;margin-bottom:16px"><thead><tr><th>Member</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table>
-      <section id="aosRoleManager" style="margin:18px 0;padding:16px;border:1px solid var(--border);border-radius:12px">
-        <h3 style="margin:0 0 8px">Custom Roles & Permissions</h3>
-        <p style="color:var(--text-muted);margin:0 0 12px">Role banao ane darek module mate View, Create, Edit, Delete, Manage access set karo. Manage module overview/oversight khole che; te potane Create, Edit ke Delete grant kartu nathi.</p>
-        <div id="aosRoleList" style="display:grid;gap:8px;margin-bottom:14px"></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-          <input id="aosRoleName" placeholder="New role name" style="flex:1;min-width:180px" />
-          <button class="btn btn-primary" id="aosRoleCreate">Create custom role</button>
+      <section class="card settings-panel" id="teamDirectoryCard">
+        <div class="settings-card-header">
+          <div class="settings-card-title-group">
+            <div class="settings-card-icon"><i class="fa-solid fa-users"></i></div>
+            <div>
+              <div class="settings-title-row">
+                <h3>Team Management</h3>
+                <span class="count-pill">${users.length} ${users.length === 1 ? "Member" : "Members"}</span>
+              </div>
+              <p>Manage team logins, assigned roles, and account status across your agency.</p>
+            </div>
+          </div>
+          <a href="/activity" target="_blank" class="btn btn-outline btn-sm"><i class="fa-solid fa-clock-rotate-left"></i> Activity Log</a>
         </div>
-        <div id="aosRoleEditor"></div>
-      </section>
-      <section id="aosMemberAccess" style="margin:18px 0;padding:16px;border:1px solid var(--border);border-radius:12px">
-        <h3 style="margin:0 0 8px">Member Access Assignment</h3>
-        <p style="color:var(--text-muted);margin:0 0 12px">Member ne role aapo ane all clients ke selected clients sudhi access limit karo.</p>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">
-          <label>Team member<select id="aosAccessMember" style="display:block;width:100%"><option value="">Select member</option>${users.filter(u=>u.role!=="owner").map(u=>`<option value="${u.id}">${escapeHtml(u.name)} · ${escapeHtml(u.email)}</option>`).join("")}</select></label>
-          <label>Role template / custom role<select id="aosAccessRole" style="display:block;width:100%"><option value="">Use legacy role permissions</option></select></label>
-          <label>Client scope<select id="aosClientScopeMode" style="display:block;width:100%"><option value="all">All clients</option><option value="selected">Selected clients only</option></select></label>
+
+        <div id="teamNotice"></div>
+
+        <div class="team-add-panel">
+          <div class="team-add-heading"><i class="fa-solid fa-user-plus"></i> Add Team Member</div>
+          <div class="team-add-grid">
+            <div class="form-group">
+              <label for="tmName">Full Name</label>
+              <input id="tmName" placeholder="e.g. Riya Patel" />
+            </div>
+            <div class="form-group">
+              <label for="tmEmail">Email Address</label>
+              <input id="tmEmail" type="email" placeholder="member@agency.com" />
+            </div>
+            <div class="form-group">
+              <label for="tmRole">Base Role</label>
+              <select id="tmRole">${opts("sales")}</select>
+            </div>
+            <div class="team-add-submit">
+              <button type="button" class="btn btn-primary" id="tmAdd"><i class="fa-solid fa-plus"></i> Add Member</button>
+            </div>
+          </div>
         </div>
-        <div id="aosClientScopeList" style="display:none;max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:10px;margin-top:12px"></div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:12px"><button class="btn btn-primary" id="aosSaveMemberAccess" disabled>Save member access</button><small id="aosMemberAccessHint" style="color:var(--text-muted)">Select a member to configure access.</small></div>
+
+        <div class="table-scroll team-table-wrap">
+          <table class="data-table team-table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Email</th>
+                <th>Assigned Role</th>
+                <th>Account Status</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
       </section>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
-        <input id="tmName" placeholder="Naam" style="flex:1;min-width:140px" />
-        <input id="tmEmail" type="email" placeholder="Email" style="flex:1;min-width:180px" />
-        <select id="tmRole">${opts("sales")}</select>
-        <button class="btn btn-primary" id="tmAdd"><i class="fa-solid fa-plus"></i> Add member</button>
-      </div>`;
+
+      <section class="card settings-panel" id="aosRoleManager">
+        <div class="settings-card-header">
+          <div class="settings-card-title-group">
+            <div class="settings-card-icon"><i class="fa-solid fa-user-shield"></i></div>
+            <div>
+              <h3>Custom Roles &amp; Permissions</h3>
+              <p>Select a role template or create a custom role to configure View, Create, Edit, Delete, and Manage access per module.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="role-create-bar">
+          <div class="role-create-input-wrap">
+            <i class="fa-solid fa-tag"></i>
+            <input id="aosRoleName" placeholder="Enter new custom role name (e.g. Senior Editor)" />
+          </div>
+          <button type="button" class="btn btn-primary" id="aosRoleCreate"><i class="fa-solid fa-plus"></i> Create Custom Role</button>
+        </div>
+
+        <div class="role-section-label">Role Templates &amp; Custom Roles</div>
+        <div id="aosRoleList" class="role-cards-grid"></div>
+        <div id="aosRoleEditor" class="role-editor-host"></div>
+      </section>
+
+      <section class="card settings-panel" id="aosMemberAccess">
+        <div class="settings-card-header">
+          <div class="settings-card-title-group">
+            <div class="settings-card-icon"><i class="fa-solid fa-key"></i></div>
+            <div>
+              <h3>Member Access Assignment</h3>
+              <p>Assign a role template or custom role to a team member and restrict visibility to all clients or selected clients.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="access-form-grid">
+          <div class="form-group">
+            <label for="aosAccessMember">Team Member</label>
+            <select id="aosAccessMember">
+              <option value="">Select member</option>
+              ${users.filter(u => u.role !== "owner").map(u => `<option value="${u.id}">${escapeHtml(u.name)} · ${escapeHtml(u.email)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="aosAccessRole">Role Template / Custom Role</label>
+            <select id="aosAccessRole">
+              <option value="">Use legacy role permissions</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="aosClientScopeMode">Client Scope</label>
+            <select id="aosClientScopeMode">
+              <option value="all">All Clients</option>
+              <option value="selected">Selected Clients Only</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="aosClientScopeList" class="client-scope-panel" style="display:none"></div>
+
+        <div class="access-form-footer">
+          <div class="access-hint-wrap">
+            <i class="fa-solid fa-circle-info"></i>
+            <small id="aosMemberAccessHint">Select a member to configure access.</small>
+          </div>
+          <button type="button" class="btn btn-primary" id="aosSaveMemberAccess" disabled><i class="fa-solid fa-check"></i> Save Member Access</button>
+        </div>
+      </section>`;
+
     let roleRows = [];
     let editingRole = null;
-    const modules = ["dashboard","tasks","calendar","clients","leads","payments","expenses","reports","backup","settings","team","activity","work"];
-    const actions = ["view","create","edit","delete","manage"];
+    const modules = ["dashboard", "tasks", "calendar", "clients", "leads", "payments", "expenses", "reports", "backup", "settings", "team", "activity", "work"];
+    const actions = ["view", "create", "edit", "delete", "manage"];
+    const MODULE_META = {
+      dashboard: { label: "Dashboard", icon: "fa-solid fa-grip" },
+      tasks: { label: "Tasks", icon: "fa-solid fa-list-check" },
+      calendar: { label: "Calendar", icon: "fa-regular fa-calendar" },
+      clients: { label: "Clients", icon: "fa-solid fa-address-book" },
+      leads: { label: "Leads", icon: "fa-solid fa-user-plus" },
+      payments: { label: "Payments", icon: "fa-solid fa-money-check-dollar" },
+      expenses: { label: "Expenses", icon: "fa-solid fa-wallet" },
+      reports: { label: "Reports", icon: "fa-solid fa-chart-line" },
+      backup: { label: "Backup", icon: "fa-solid fa-database" },
+      settings: { label: "Settings", icon: "fa-solid fa-gear" },
+      team: { label: "Team", icon: "fa-solid fa-users" },
+      activity: { label: "Activity", icon: "fa-solid fa-clock-rotate-left" },
+      work: { label: "Work", icon: "fa-solid fa-film" }
+    };
+    const ACTION_LABEL = { view: "View", create: "Create", edit: "Edit", delete: "Delete", manage: "Manage" };
+
+    const countRolePerms = (role) => {
+      const perms = role?.permissions || {};
+      let enabledModules = 0;
+      let enabledChecks = 0;
+      modules.forEach((m) => {
+        let modHas = false;
+        actions.forEach((a) => {
+          if (perms[m]?.[a] === true) { enabledChecks++; modHas = true; }
+        });
+        if (modHas) enabledModules++;
+      });
+      return { enabledModules, enabledChecks };
+    };
+
+    const syncSelectedRoleCard = () => {
+      const activeId = editingRole ? String(editingRole.id) : "";
+      card.querySelectorAll("#aosRoleList .aos-role-pick").forEach((el) => {
+        el.classList.toggle("is-selected", el.dataset.roleId === activeId);
+      });
+    };
+
+    const syncAccessRoleDropdown = () => {
+      const accessRoleSel = $("#aosAccessRole");
+      if (!accessRoleSel) return;
+      const prev = accessRoleSel.value;
+      accessRoleSel.innerHTML = `<option value="">Use legacy role permissions</option>` +
+        roleRows.filter(r => r.slug !== "owner").map(r => `<option value="${r.id}">${escapeHtml(r.name)}${r.is_system ? " · Template" : " · Custom"}</option>`).join("");
+      if (prev && [...accessRoleSel.options].some(o => o.value === prev)) accessRoleSel.value = prev;
+    };
+
     const renderRoleEditor = (role) => {
       editingRole = role;
+      syncSelectedRoleCard();
       const host = $("#aosRoleEditor");
-      if (!role) { host.innerHTML = ""; return; }
+      if (!role) {
+        host.innerHTML = `<div class="role-editor-empty"><i class="fa-solid fa-shield-halved"></i><span>Select a role card above to inspect or edit its module permissions.</span></div>`;
+        return;
+      }
       const perms = role.permissions || {};
-      host.innerHTML = `<h4 style="margin:8px 0">${escapeHtml(role.name)} · Permission Matrix</h4><div class="table-scroll"><table class="data-table"><thead><tr><th>Module</th>${actions.map(a=>`<th>${a}</th>`).join("")}</tr></thead><tbody>${modules.map(m=>`<tr><td><b>${m}</b></td>${actions.map(a=>`<td><input type="checkbox" data-perm-module="${m}" data-perm-action="${a}" ${perms[m]?.[a]===true?'checked':''} ${role.is_system?'disabled':''}></td>`).join("")}</tr>`).join("")}</tbody></table></div><div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-primary" id="aosRoleSave" ${role.is_system?'disabled':''}>Save permissions</button>${role.is_system?'':`<button class="btn btn-ghost" id="aosRoleDelete">Delete role</button>`}</div>`;
+      const { enabledModules, enabledChecks } = countRolePerms(role);
+      const isSys = !!role.is_system;
+      host.innerHTML = `
+        <div class="role-editor-card ${isSys ? "is-system-role" : "is-custom-role"}">
+          <div class="role-editor-head">
+            <div>
+              <div class="role-editor-title-row">
+                <h4>${escapeHtml(role.name)}</h4>
+                <span class="role-badge ${isSys ? "is-legacy" : "is-custom"}">${isSys ? "System Template" : "Custom Role"}</span>
+                <span class="role-perm-summary">${enabledModules}/${modules.length} modules · ${enabledChecks} permissions</span>
+              </div>
+              <p class="role-editor-sub">Permission Matrix</p>
+            </div>
+          </div>
+          ${isSys ? `<div class="role-system-notice"><i class="fa-solid fa-lock"></i><span>System templates are protected and read-only. Create a custom role above to customize permissions.</span></div>` : ""}
+          <div class="table-scroll perm-matrix-scroll">
+            <table class="data-table perm-matrix-table">
+              <thead>
+                <tr>
+                  <th>Module</th>
+                  ${actions.map(a => `<th class="perm-col-head">${ACTION_LABEL[a]}</th>`).join("")}
+                </tr>
+              </thead>
+              <tbody>
+                ${modules.map(m => {
+                  const meta = MODULE_META[m] || { label: m, icon: "fa-solid fa-cube" };
+                  const rowActive = actions.some(a => perms[m]?.[a] === true);
+                  return `<tr class="${rowActive ? "has-perms" : ""} ${isSys ? "is-locked" : ""}">
+                    <td class="perm-module-cell"><span class="perm-module-name"><i class="${meta.icon}"></i><span>${escapeHtml(meta.label)}</span></span></td>
+                    ${actions.map(a => `<td class="perm-cell"><label class="perm-check-label" title="${escapeHtml(meta.label)} — ${ACTION_LABEL[a]}"><input type="checkbox" class="perm-checkbox" data-perm-module="${m}" data-perm-action="${a}" ${perms[m]?.[a] === true ? "checked" : ""} ${isSys ? "disabled" : ""} aria-label="${escapeHtml(meta.label)} ${ACTION_LABEL[a]}"></label></td>`).join("")}
+                  </tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+          <div class="role-editor-footer">
+            <small class="role-editor-note"><i class="fa-solid fa-circle-info"></i> Manage unlocks module overview/oversight without granting Create, Edit, or Delete.</small>
+            <div class="role-editor-actions">
+              ${isSys ? "" : `<button type="button" class="btn btn-outline btn-danger-outline" id="aosRoleDelete"><i class="fa-regular fa-trash-can"></i> Delete Role</button>`}
+              <button type="button" class="btn btn-primary" id="aosRoleSave" ${isSys ? "disabled" : ""}><i class="fa-solid fa-check"></i> Save Permissions</button>
+            </div>
+          </div>
+        </div>`;
     };
+
     const loadRoleManager = async () => {
       try {
         roleRows = await Api.getRoles();
-        $("#aosRoleList").innerHTML = roleRows.map(r=>`<button type="button" class="btn btn-ghost btn-sm aos-role-pick" data-role-id="${r.id}" style="text-align:left">${escapeHtml(r.name)} ${r.is_system?'· System template':'· Custom'}</button>`).join("");
-        if (editingRole) renderRoleEditor(roleRows.find(r=>String(r.id)===String(editingRole.id)) || null);
-      } catch(e) { $("#aosRoleList").innerHTML = `<p>${escapeHtml(e.message)}</p>`; }
+        $("#aosRoleList").innerHTML = roleRows.map((r) => {
+          const { enabledModules } = countRolePerms(r);
+          const isSys = !!r.is_system;
+          return `<button type="button" class="role-select-card aos-role-pick ${isSys ? "is-system" : "is-custom"}" data-role-id="${r.id}">
+            <div class="role-card-top">
+              <span class="role-card-icon"><i class="fa-solid ${isSys ? "fa-lock" : "fa-sliders"}"></i></span>
+              <span class="role-card-check"><i class="fa-solid fa-circle-check"></i></span>
+            </div>
+            <div class="role-card-name">${escapeHtml(r.name)}</div>
+            <div class="role-card-meta">
+              <span class="role-card-type">${isSys ? "System Template" : "Custom Role"}</span>
+              <span class="role-card-count">${enabledModules}/${modules.length} modules</span>
+            </div>
+          </button>`;
+        }).join("");
+        syncAccessRoleDropdown();
+        const target = editingRole
+          ? roleRows.find(r => String(r.id) === String(editingRole.id)) || null
+          : (roleRows.find(r => !r.is_system) || roleRows[0] || null);
+        renderRoleEditor(target);
+      } catch (e) {
+        $("#aosRoleList").innerHTML = `<p class="view-subtitle">${escapeHtml(e.message)}</p>`;
+      }
     };
     await loadRoleManager();
-    $("#aosRoleList").onclick = (e) => { const b=e.target.closest("[data-role-id]"); if(b) renderRoleEditor(roleRows.find(r=>String(r.id)===b.dataset.roleId)); };
+
+    $("#aosRoleList").onclick = (e) => {
+      const b = e.target.closest("[data-role-id]");
+      if (b) renderRoleEditor(roleRows.find(r => String(r.id) === b.dataset.roleId) || null);
+    };
     $("#aosRoleCreate").onclick = async () => {
-      const name=$("#aosRoleName").value.trim(); if(!name) return showToast("Role name lakho","error");
-      const permissions={}; modules.forEach(m=>permissions[m]={view:false,create:false,edit:false,delete:false,manage:false});
-      try { const r=await Api.createRole({name,permissions}); $("#aosRoleName").value=""; await loadRoleManager(); renderRoleEditor(r); showToast("Custom role created","success"); }
-      catch(e){showToast(e.message,"error");}
+      const name = $("#aosRoleName").value.trim();
+      if (!name) return showToast("Please enter a role name", "error");
+      const permissions = {};
+      modules.forEach(m => { permissions[m] = { view: false, create: false, edit: false, delete: false, manage: false }; });
+      try {
+        const r = await Api.createRole({ name, permissions });
+        $("#aosRoleName").value = "";
+        editingRole = r;
+        await loadRoleManager();
+        renderRoleEditor(r);
+        showToast("Custom role created", "success");
+      } catch (e) { showToast(e.message, "error"); }
+    };
+    $("#aosRoleName").onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); $("#aosRoleCreate").click(); }
+    };
+    $("#aosRoleEditor").onchange = (e) => {
+      const cb = e.target.closest(".perm-checkbox");
+      if (!cb) return;
+      const tr = cb.closest("tr");
+      if (tr) tr.classList.toggle("has-perms", [...tr.querySelectorAll(".perm-checkbox")].some(x => x.checked));
     };
     $("#aosRoleEditor").onclick = async (e) => {
-      if(e.target.id==="aosRoleSave" && editingRole){
-        const permissions={}; modules.forEach(m=>{permissions[m]={}; actions.forEach(a=>{const el=$(`#aosRoleEditor [data-perm-module="${m}"][data-perm-action="${a}"]`); permissions[m][a]=!!el?.checked;});});
-        try { await Api.updateRole(editingRole.id,{name:editingRole.name,permissions}); await loadRoleManager(); showToast("Permissions saved","success"); }
-        catch(err){showToast(err.message,"error");}
+      const saveBtn = e.target.closest("#aosRoleSave");
+      if (saveBtn && editingRole) {
+        const permissions = {};
+        modules.forEach(m => {
+          permissions[m] = {};
+          actions.forEach(a => {
+            const el = $(`#aosRoleEditor [data-perm-module="${m}"][data-perm-action="${a}"]`);
+            permissions[m][a] = !!el?.checked;
+          });
+        });
+        try {
+          await Api.updateRole(editingRole.id, { name: editingRole.name, permissions });
+          await loadRoleManager();
+          showToast("Permissions saved", "success");
+        } catch (err) { showToast(err.message, "error"); }
       }
-      if(e.target.id==="aosRoleDelete" && editingRole){
-        if(!confirm(`Delete role ${editingRole.name}?`)) return;
-        try { await Api.deleteRole(editingRole.id); editingRole=null; renderRoleEditor(null); await loadRoleManager(); showToast("Role deleted","success"); }
-        catch(err){showToast(err.message,"error");}
+      const delBtn = e.target.closest("#aosRoleDelete");
+      if (delBtn && editingRole) {
+        if (!confirm(`Delete role ${editingRole.name}?`)) return;
+        try {
+          await Api.deleteRole(editingRole.id);
+          editingRole = null;
+          await loadRoleManager();
+          showToast("Role deleted", "success");
+        } catch (err) { showToast(err.message, "error"); }
       }
     };
+
     // Owner-only member role + client-scope assignment.
     let accessClients = [];
     try { accessClients = await Api.getClients("all"); } catch (_) { accessClients = []; }
-    const accessRoleSel = $("#aosAccessRole");
-    if (accessRoleSel) {
-      const rows = await Api.getRoles().catch(()=>[]);
-      accessRoleSel.innerHTML = `<option value="">Use legacy role permissions</option>` + rows.filter(r=>r.slug!=="owner").map(r=>`<option value="${r.id}">${escapeHtml(r.name)}${r.is_system?" · Template":" · Custom"}</option>`).join("");
-    }
-    const drawScopeClients = (selected=[]) => {
-      const host=$("#aosClientScopeList"); if(!host) return;
-      const optionRows=accessClients.map(c=>{
-        const key=String(c.clientKey||c.clientId||c.mobile||c.clientName||"");
-        if(!key) return "";
-        const label=c.businessName||c.clientName||c.mobile||key;
-        return `<label data-client-search="${escapeHtml((label+" "+(c.mobile||"")).toLowerCase())}" style="display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid var(--border)"><input type="checkbox" data-scope-client="${escapeHtml(key)}" ${selected.includes(key)?"checked":""}><span>${escapeHtml(label)} <small style="color:var(--text-muted)">${escapeHtml(c.mobile||"")}</small></span></label>`;
+    syncAccessRoleDropdown();
+
+    const drawScopeClients = (selected = []) => {
+      const host = $("#aosClientScopeList");
+      if (!host) return;
+      const optionRows = accessClients.map(c => {
+        const key = String(c.clientKey || c.clientId || c.mobile || c.clientName || "");
+        if (!key) return "";
+        const label = c.businessName || c.clientName || c.mobile || key;
+        const isChecked = selected.includes(key);
+        return `<label class="scope-client-item" data-client-search="${escapeHtml((label + " " + (c.mobile || "")).toLowerCase())}">
+          <input type="checkbox" class="perm-checkbox" data-scope-client="${escapeHtml(key)}" ${isChecked ? "checked" : ""}>
+          <span class="scope-client-meta">
+            <b>${escapeHtml(label)}</b>
+            ${c.mobile ? `<small>${escapeHtml(c.mobile)}</small>` : ""}
+          </span>
+        </label>`;
       }).join("");
-      host.innerHTML=optionRows?`<input id="aosClientScopeSearch" type="search" placeholder="Search client..." style="width:100%;margin-bottom:8px"><div id="aosClientScopeOptions">${optionRows}</div>`:`<p style="color:var(--text-muted)">No clients found. Add client records first.</p>`;
-      const search=$("#aosClientScopeSearch"); if(search) search.oninput=()=>{const q=search.value.trim().toLowerCase();host.querySelectorAll("[data-client-search]").forEach(el=>el.style.display=el.dataset.clientSearch.includes(q)?"":"none");};
+      host.innerHTML = optionRows
+        ? `<div class="scope-panel-head">
+            <span class="scope-panel-title">Selected Clients <span class="count-pill" id="aosScopeSelectedCount">0 selected</span></span>
+            <div class="scope-search-wrap"><i class="fa-solid fa-magnifying-glass"></i><input id="aosClientScopeSearch" type="search" placeholder="Search clients by name or phone..." /></div>
+          </div>
+          <div id="aosClientScopeOptions" class="scope-clients-grid">${optionRows}</div>`
+        : `<p class="view-subtitle">No clients found. Add client records first.</p>`;
+
+      const updateCount = () => {
+        const badge = $("#aosScopeSelectedCount");
+        if (badge) badge.textContent = `${host.querySelectorAll("[data-scope-client]:checked").length} selected`;
+      };
+      updateCount();
+      host.onchange = (e) => { if (e.target.matches("[data-scope-client]")) updateCount(); };
+      const search = $("#aosClientScopeSearch");
+      if (search) {
+        search.oninput = () => {
+          const q = search.value.trim().toLowerCase();
+          host.querySelectorAll("[data-client-search]").forEach(el => {
+            el.style.display = el.dataset.clientSearch.includes(q) ? "" : "none";
+          });
+        };
+      }
     };
-    const scopeModeSel=$("#aosClientScopeMode");
-    scopeModeSel.onchange=()=>{const host=$("#aosClientScopeList");host.style.display=scopeModeSel.value==="selected"?"block":"none";};
-    $("#aosAccessMember").onchange=async()=>{
-      const id=$("#aosAccessMember").value; const btn=$("#aosSaveMemberAccess");
-      btn.disabled=!id; if(!id){$("#aosMemberAccessHint").textContent="Select a member to configure access.";return;}
-      try{
-        const a=await Api.getUserAccess(id);
-        $("#aosAccessRole").value=a.user.role_id?String(a.user.role_id):"";
-        scopeModeSel.value=a.clientScope||"all"; scopeModeSel.onchange(); drawScopeClients(a.clientKeys||[]);
-        $("#aosMemberAccessHint").textContent=`Current scope: ${a.clientScope==="selected"?(a.clientKeys.length+" selected client keys"):"All clients"}. Changes require member to log in again.`;
-      }catch(err){showToast(err.message,"error");}
+
+    const scopeModeSel = $("#aosClientScopeMode");
+    scopeModeSel.onchange = () => {
+      const host = $("#aosClientScopeList");
+      host.style.display = scopeModeSel.value === "selected" ? "block" : "none";
     };
-    $("#aosSaveMemberAccess").onclick=async()=>{
-      const id=$("#aosAccessMember").value; if(!id)return;
-      const mode=scopeModeSel.value;
-      const clientKeys=mode==="selected"?[...$("#aosClientScopeList").querySelectorAll("[data-scope-client]:checked")].map(x=>x.dataset.scopeClient):[];
-      const roleId=$("#aosAccessRole").value?Number($("#aosAccessRole").value):null;
-      try{await Api.updateUserAccess(id,{roleId,clientScopeMode:mode,clientKeys});showToast("Member access saved. Member must log in again.","success");await renderTeamCard();}
-      catch(err){showToast(err.message,"error");}
+
+    $("#aosAccessMember").onchange = async () => {
+      const id = $("#aosAccessMember").value;
+      const btn = $("#aosSaveMemberAccess");
+      btn.disabled = !id;
+      if (!id) {
+        $("#aosMemberAccessHint").textContent = "Select a member to configure access.";
+        $("#aosClientScopeList").style.display = "none";
+        return;
+      }
+      try {
+        const a = await Api.getUserAccess(id);
+        $("#aosAccessRole").value = a.user.role_id ? String(a.user.role_id) : "";
+        scopeModeSel.value = a.clientScope || "all";
+        scopeModeSel.onchange();
+        drawScopeClients(a.clientKeys || []);
+        $("#aosMemberAccessHint").textContent = `Current scope: ${a.clientScope === "selected" ? (a.clientKeys.length + " selected client keys") : "All clients"}. Member must log in again for changes to take effect.`;
+      } catch (err) { showToast(err.message, "error"); }
     };
-    card.querySelectorAll(".team-access").forEach(btn=>btn.addEventListener("click",()=>{
-      const id=btn.closest("tr")?.dataset.uid; $("#aosAccessMember").value=id||""; $("#aosAccessMember").dispatchEvent(new Event("change")); $("#aosMemberAccess").scrollIntoView({behavior:"smooth",block:"center"});
+
+    $("#aosSaveMemberAccess").onclick = async () => {
+      const id = $("#aosAccessMember").value;
+      if (!id) return;
+      const mode = scopeModeSel.value;
+      const clientKeys = mode === "selected" ? [...$("#aosClientScopeList").querySelectorAll("[data-scope-client]:checked")].map(x => x.dataset.scopeClient) : [];
+      const roleId = $("#aosAccessRole").value ? Number($("#aosAccessRole").value) : null;
+      try {
+        await Api.updateUserAccess(id, { roleId, clientScopeMode: mode, clientKeys });
+        showToast("Member access saved. Member must log in again.", "success");
+        await renderTeamCard();
+      } catch (err) { showToast(err.message, "error"); }
+    };
+
+    card.querySelectorAll(".team-access").forEach(btn => btn.addEventListener("click", () => {
+      const id = btn.closest("tr")?.dataset.uid;
+      $("#aosAccessMember").value = id || "";
+      $("#aosAccessMember").dispatchEvent(new Event("change"));
+      $("#aosMemberAccess").scrollIntoView({ behavior: "smooth", block: "center" });
     }));
 
     const notice = (title, pw) => {
-      $("#teamNotice").innerHTML = `<div style="background:var(--warning-bg);border-radius:10px;padding:12px 14px;margin-bottom:12px">
-        <b>${escapeHtml(title)}</b><br>Temporary password: <code style="font-size:15px;user-select:all">${escapeHtml(pw)}</code><br>
-        <small>Aa fakt ek j vaar dekhase. Member ne aapo; pehli vaar login karse tyare e navo password set karse.</small></div>`;
+      $("#teamNotice").innerHTML = `<div class="team-notice-banner">
+        <div class="team-notice-head"><i class="fa-solid fa-key"></i> <b>${escapeHtml(title)}</b></div>
+        <div class="team-notice-pw">Temporary password: <code>${escapeHtml(pw)}</code></div>
+        <small>This is shown only once. Share it with the member; they will set a new password on first login.</small>
+      </div>`;
     };
+
     $("#tmAdd").onclick = async () => {
       try {
         const r = await Api.createUser({ name: $("#tmName").value, email: $("#tmEmail").value, role: $("#tmRole").value });
         await renderTeamCard();
-        notice(`${r.user.name} add thayo`, r.tempPassword);
+        notice(`${r.user.name} added to team`, r.tempPassword);
       } catch (err) { showToast(err.message, "error"); }
     };
+
     card.onchange = async (e) => {
-      const sel = e.target.closest(".team-role"); if (!sel) return;
-      try { await Api.updateUser(sel.closest("tr").dataset.uid, { role: sel.value }); showToast("Role badlayo", "success"); }
-      catch (err) { showToast(err.message, "error"); await renderTeamCard(); }
+      const sel = e.target.closest(".team-role");
+      if (!sel) return;
+      try {
+        await Api.updateUser(sel.closest("tr").dataset.uid, { role: sel.value });
+        showToast("Role updated", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+        await renderTeamCard();
+      }
     };
+
     card.onclick = async (e) => {
-      const tr = e.target.closest("tr[data-uid]"); if (!tr) return;
-      const uid = tr.dataset.uid, u = users.find((x) => String(x.id) === uid);
+      const tr = e.target.closest("tr[data-uid]");
+      if (!tr) return;
+      const uid = tr.dataset.uid;
+      const u = users.find((x) => String(x.id) === uid);
       if (e.target.closest(".team-toggle")) {
-        try { await Api.updateUser(uid, { active: !u.active }); await renderTeamCard(); } catch (err) { showToast(err.message, "error"); }
+        try { await Api.updateUser(uid, { active: !u.active }); await renderTeamCard(); }
+        catch (err) { showToast(err.message, "error"); }
       } else if (e.target.closest(".team-reset")) {
-        openConfirm("Password reset karvo?", `${u.name} ne navo temporary password male, ane e badha device par logout thase.`, async () => {
-          try { const r = await Api.resetUserPassword(uid); await renderTeamCard(); notice(`${u.name} no password reset thayo`, r.tempPassword); }
-          catch (err) { showToast(err.message, "error"); }
+        openConfirm("Reset member password?", `${u.name} will receive a new temporary password and be signed out from all devices.`, async () => {
+          try {
+            const r = await Api.resetUserPassword(uid);
+            await renderTeamCard();
+            notice(`Password reset for ${u.name}`, r.tempPassword);
+          } catch (err) { showToast(err.message, "error"); }
         });
       }
     };
