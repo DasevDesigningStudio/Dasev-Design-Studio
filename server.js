@@ -87,28 +87,32 @@ const V = "view";
 const CREATIVE = { calendar: F, clients: V }; // Editor / Designer / Shooter / SM
 
 const ACCESS = {
-  owner:    { dashboard: F, calendar: F, clients: F, payments: F, leads: F, expenses: F, reports: F, backup: F, settings: F, team: F, activity: F, work: F },
-  manager:  { dashboard: F, calendar: F, clients: F, payments: F, leads: F, expenses: F, reports: F, activity: V, work: F },
-  sales:    { calendar: F, clients: F, leads: F, work: V },
-  finance:  { dashboard: F, calendar: V, clients: V, payments: F, expenses: F, reports: F },
+  owner:    { dashboard: F, calendar: F, clients: F, payments: F, leads: F, expenses: F, reports: F, backup: F, settings: F, team: F, activity: F, work: F, tasks: F },
+  manager:  { dashboard: F, calendar: F, clients: F, payments: F, leads: F, expenses: F, reports: F, activity: V, work: F, tasks: F },
+  sales:    { calendar: F, clients: F, leads: F, work: V, tasks: V },
+  finance:  { dashboard: F, calendar: V, clients: V, payments: F, expenses: F, reports: F, tasks: V },
   editor:   { ...CREATIVE, work: F },
   designer: { ...CREATIVE, work: F },
   shooter:  { ...CREATIVE, work: F },
   sm:       { ...CREATIVE, work: F },
-  viewer:   { calendar: V, clients: V, leads: V, work: V }
+  viewer:   { calendar: V, clients: V, leads: V, work: V, tasks: V }
 };
 const ROLES = Object.keys(ACCESS);
 
 function accessLevel(role, module) {
   return (ACCESS[role] && ACCESS[role][module]) || null;
 }
-function canMoney(role) {
+function canMoney(userOrRole) {
+  if (userOrRole && typeof userOrRole === "object" && userOrRole.permissions) {
+    return userOrRole.permissions.payments?.view === true || userOrRole.permissions.payments?.manage === true;
+  }
+  const role = typeof userOrRole === "string" ? userOrRole : userOrRole?.role;
   return !!accessLevel(role, "payments");
 }
 
 const AUTH = "__auth__"; // koi pan logged-in user (read-only reference data)
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-const getOr = (module) => (req) => (SAFE_METHODS.has(req.method) ? AUTH : module);
+const getOr = (module) => () => module;
 const getOrElse = (readModule, writeModule) => (req) => (SAFE_METHODS.has(req.method) ? readModule : writeModule);
 
 // Je route aa list ma nathi e BAND (403).
@@ -131,16 +135,19 @@ const ROUTE_RULES = [
   [/^\/packages\/[^/]+\/(works|uploads|ads)(\/|$)/, getOrElse("clients", "calendar")],
   [/^\/(one-time-jobs|packages)(\/|$)/, getOrElse("clients", "payments")],
   [/^\/whatsapp(\/|$)/, () => "payments"],
-  [/^\/task-assignees$/, () => AUTH],
-  [/^\/tasks(\/|$)/, () => AUTH],
+  [/^\/task-assignees$/, () => "tasks"],
+  [/^\/tasks(\/|$)/, () => "tasks"],
   [/^\/files\/f_[a-f0-9]{32}$/, () => AUTH],
   [/^\/backups(\/|$)/, () => "backup"],
   [/^\/leads(\/|$)/, () => "leads"],
   [/^\/reports(\/|$)/, () => "reports"],
+  [/^\/export\/csv$/, () => "payments"],
+  [/^\/export\/expenses-csv$/, () => "expenses"],
+  [/^\/export\/leads-csv$/, () => "leads"],
   [/^\/export\//, () => "reports"],
   [/^\/(backup|restore)$/, () => "backup"],
   [/^\/activity$/, () => "activity"],
-  [/^\/users(\/|$)/, () => "team"],
+  [/^\/(users|roles)(\/|$)/, () => "team"],
   [/^\/festival-orders\/[^/]+\/payment(\/|$)/, () => "payments"],
   [/^\/(work|production|shoots|designs|social-media|social-management|monthly-cycles|festival-orders)(\/|$)/, getOrElse("work", "work")]
 ];
@@ -169,6 +176,15 @@ function stripMoney(path, body) {
     body = { ...body, events: body.events.filter((e) => e.type !== "payment") };
   }
   return stripKeys(body);
+}
+function containsMoneyInput(value) {
+  if (Array.isArray(value)) return value.some(containsMoneyInput);
+  if (!value || typeof value !== "object") return false;
+  for (const [key, child] of Object.entries(value)) {
+    if (MONEY_KEYS.has(key)) return true;
+    if (containsMoneyInput(child)) return true;
+  }
+  return false;
 }
 
 /* ---------- Passwords & sessions -------------------------------------- */
@@ -225,11 +241,12 @@ async function userFromRequest(req) {
   const uid = Number(id);
   if (!Number.isInteger(uid)) return null;
   const { rows } = await pool.query(
-    "SELECT id, email, name, role, active, must_change_password, session_version FROM users WHERE id = $1",
+    "SELECT id, email, name, role, role_id, client_scope_mode, active, must_change_password, session_version FROM users WHERE id = $1",
     [uid]
   );
   const u = rows[0];
   if (!u || !u.active || u.session_version !== Number(sv)) return null;
+  u.permissions = await effectivePermissions(u);
   return u;
 }
 
@@ -607,7 +624,40 @@ async function initDb() {
       last_login_at TIMESTAMPTZ
     )
   `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS aos_roles (
+      id SERIAL PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
+      is_system BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS aos_user_client_access (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      client_key TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_id, client_key)
+    )
+  `);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS role_id INTEGER REFERENCES aos_roles(id)`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS client_scope_mode TEXT NOT NULL DEFAULT 'all' CHECK (client_scope_mode IN ('all','selected'))`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS aos_user_client_access_user_idx ON aos_user_client_access(user_id)`);
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email))");
+  // Seed immutable compatibility templates. Legacy task access was available to
+  // every signed-in member; Manager/Owner could manage all tasks.
+  for (const [slug, legacy] of Object.entries(ACCESS)) {
+    const source = {...legacy, tasks: F};
+    const permissions = Object.fromEntries(Object.entries(source).map(([m,v]) => [m,
+      m === "tasks" ? {view:true,create:true,edit:true,delete:true,manage:slug === "owner" || slug === "manager"} :
+      (v === F ? {view:true,create:true,edit:true,delete:true,manage:true} : {view:true,create:false,edit:false,delete:false,manage:false})
+    ]));
+    await pool.query("INSERT INTO aos_roles(slug,name,permissions,is_system) VALUES($1,$2,$3,TRUE) ON CONFLICT(slug) DO UPDATE SET name=EXCLUDED.name, permissions=EXCLUDED.permissions, is_system=TRUE, updated_at=now()", [slug, slug[0].toUpperCase()+slug.slice(1), JSON.stringify(permissions)]);
+  }
+
   await pool.query(`
     CREATE TABLE IF NOT EXISTS activity_log (
       id BIGSERIAL PRIMARY KEY,
@@ -653,6 +703,7 @@ async function initDb() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `);
+  await pool.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS client_key TEXT`);
   // Upgrade a previously-created v2 table safely if Urgent was not in its CHECK constraint.
   await pool.query("ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_priority_check");
   await pool.query("ALTER TABLE tasks ADD CONSTRAINT tasks_priority_check CHECK (priority IN ('Urgent','High','Medium','Low'))");
@@ -1501,6 +1552,7 @@ function buildClients(payments, clientIds = {}) {
     const key = p.clientId || p.mobile || p.clientName;
     if (!map.has(key)) {
       map.set(key, {
+        clientKey: key,
         clientId: p.clientId || clientIds[(p.mobile || p.clientName || "").toString().trim()] || "",
         clientName: p.clientName,
         mobile: p.mobile,
@@ -1984,30 +2036,273 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
-app.get("/api/me", (req, res) => {
+function validateRolePermissions(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const allowed = new Set([...new Set(Object.values(ACCESS).flatMap(x => Object.keys(x))), "tasks"]);
+  const clean = {};
+  for (const [module, value] of Object.entries(input)) {
+    if (!allowed.has(module) || !value || typeof value !== "object" || Array.isArray(value)) return null;
+    clean[module] = {};
+    for (const action of ["view", "create", "edit", "delete", "manage"]) {
+      if (value[action] !== undefined && typeof value[action] !== "boolean") return null;
+      clean[module][action] = value[action] === true;
+    }
+  }
+  return clean;
+}
+async function allowedClientKeys(user) {
+  if (user.role === "owner" || user.client_scope_mode !== "selected") return null;
+  const rows = (await pool.query("SELECT client_key FROM aos_user_client_access WHERE user_id=$1", [user.id])).rows;
+  return new Set(rows.map(r => String(r.client_key)));
+}
+function recordClientAliases(x) {
+  if (!x || typeof x !== "object") return [];
+  const values = [x.clientKey, x.clientId, x.clientMobile, x.mobile, x.clientName];
+  if (x.mobile && x.name) values.push(x.name); // lead/contact shape
+  return [...new Set(values.map(v => String(v || "").trim()).filter(Boolean))];
+}
+function recordClientKey(x) { return recordClientAliases(x)[0] || ""; }
+function clientAllowed(x, keys, inherited=[]) {
+  if (keys === null) return true;
+  const aliases = [...new Set([...inherited, ...recordClientAliases(x)])];
+  // Unlinked agency-wide records remain visible; linked records are strictly scoped.
+  if (!aliases.length) return true;
+  return aliases.some(k => keys.has(k));
+}
+function filterClientScopedResponse(path, body, keys) {
+  if (keys === null || body == null) return body;
+  if (path === "/client-profiles" && body && typeof body === "object" && !Array.isArray(body)) {
+    const out = {};
+    for (const [k,v] of Object.entries(body)) if (keys.has(String(k))) out[k]=v;
+    return out;
+  }
+  const walk = (value, inherited=[]) => {
+    if (Array.isArray(value)) return value.map(v => walk(v,inherited)).filter(v => v !== undefined);
+    if (!value || typeof value !== "object") return value;
+    const aliases = [...new Set([...inherited, ...recordClientAliases(value)])];
+    const isLinked = recordClientAliases(value).length > 0;
+    if (isLinked && !aliases.some(k => keys.has(k))) return undefined;
+    const out = {};
+    for (const [k,v] of Object.entries(value)) {
+      const filtered = walk(v, aliases);
+      if (filtered !== undefined) out[k]=filtered;
+    }
+    return out;
+  };
+  return walk(body);
+}
+function findRecordWithClientContext(value, id, inherited=[]) {
+  if (Array.isArray(value)) {
+    for (const item of value) { const found=findRecordWithClientContext(item,id,inherited); if(found) return found; }
+    return null;
+  }
+  if (!value || typeof value !== "object") return null;
+  const aliases=[...new Set([...inherited,...recordClientAliases(value)])];
+  if (String(value.id ?? "") === String(id)) return { record:value, aliases };
+  for (const child of Object.values(value)) { const found=findRecordWithClientContext(child,id,aliases); if(found) return found; }
+  return null;
+}
+function findFileScopes(value, fileId, inherited=[]) {
+  const target = "/api/files/" + String(fileId);
+  if (typeof value === "string") return value.includes(target) ? [inherited] : [];
+  if (Array.isArray(value)) return value.flatMap(item => findFileScopes(item, fileId, inherited));
+  if (!value || typeof value !== "object") return [];
+  const aliases = [...new Set([...inherited, ...recordClientAliases(value)])];
+  return Object.values(value).flatMap(child => findFileScopes(child, fileId, aliases));
+}
+const CLIENT_SCOPED_PATH = /^\/(payments|clients|leads|calendar|calendar-events|client-profiles|one-time-jobs|packages|work|production|shoots|designs|social-media|social-management|monthly-cycles|festival-orders)(\/|$)/;
+async function assertClientScopeRequest(req, keys) {
+  if (keys === null || !CLIENT_SCOPED_PATH.test(req.path)) return true;
+  const safeRead = SAFE_METHODS.has(req.method);
+  const data = await loadData();
+  // Client profile/detail paths use a client key rather than a row ID.
+  const clientPath = req.path.match(/^\/(?:clients|client-profiles)\/([^/]+)/);
+  if (clientPath) {
+    const decoded=decodeURIComponent(clientPath[1]);
+    if (keys.has(decoded)) return true;
+    const match=buildClients(data.payments||[],data.clientIds||{}).find(c=>String(c.clientId||"")===decoded || String(c.clientKey||"")===decoded || String(c.mobile||"")===decoded);
+    if (match && [match.clientKey,match.clientId,match.mobile,match.clientName].filter(Boolean).some(v=>keys.has(String(v)))) return true;
+    return false;
+  }
+  // For nested routes, the first ID is normally the parent package/cycle/shoot.
+  const parts=req.path.split("/").filter(Boolean);
+  const candidates=[];
+  if (parts.length>1) candidates.push(parts[1]);
+  // Collection GETs have no resource ID; their response is filtered record-by-record.
+  if (safeRead && !candidates.length) return true;
+  for (const id of candidates) {
+    const found=findRecordWithClientContext(data,id);
+    if (found && found.aliases.length) return found.aliases.some(k=>keys.has(k));
+    if (found && req.path.startsWith("/calendar-events/")) return true;
+  }
+  // Try a child entity ID for routes whose first parameter is not a client row.
+  for (const id of candidates.slice(1)) {
+    const found=findRecordWithClientContext(data,id);
+    if (found && found.aliases.length) return found.aliases.some(k=>keys.has(k));
+    if (found && req.path.startsWith("/calendar-events/")) return true;
+  }
+  const incoming=recordClientAliases(req.body);
+  if (incoming.length) return incoming.some(k=>keys.has(k));
+  // A safe read to a collection-like endpoint may not expose a single row ID.
+  if (safeRead) return true;
+  // Creating an unlinked, agency-wide calendar event is permitted; client-bound creates are checked above.
+  if (req.path === "/calendar-events") return true;
+  // For other client resource writes, no identity means we cannot prove ownership.
+  return false;
+}
+async function effectivePermissions(user) {
+  if (user.role === "owner") {
+    const all = {};
+    for (const m of [...new Set(Object.values(ACCESS).flatMap(x => Object.keys(x)).concat(["tasks"]))]) all[m] = { view:true, create:true, edit:true, delete:true, manage:true };
+    return all;
+  }
+  if (user.role_id) {
+    const r = (await pool.query("SELECT permissions FROM aos_roles WHERE id=$1", [user.role_id])).rows[0];
+    if (r && r.permissions) return r.permissions;
+  }
+  const old = ACCESS[user.role] || {};
+  const out = {};
+  for (const [m, level] of Object.entries(old)) out[m] = level === F
+    ? { view:true, create:true, edit:true, delete:true, manage:true }
+    : { view:true, create:false, edit:false, delete:false, manage:false };
+  // Preserve the pre-existing task experience for users not yet migrated to a role_id.
+  out.tasks = { view:true, create:true, edit:true, delete:true, manage:user.role === "manager" };
+  return out;
+}
+function permissionAction(method, pathname="") {
+  if (pathname === "/restore") return "manage";
+  if (["GET","HEAD","OPTIONS"].includes(method)) return "view";
+  if (method === "POST") return "create";
+  if (["PUT","PATCH"].includes(method)) return "edit";
+  if (method === "DELETE") return "delete";
+  return "manage";
+}
+async function userCan(user, module, action) {
+  if (user.role === "owner") return true;
+  const p = user.permissions || await effectivePermissions(user);
+  const modulePerms = p[module];
+  if (!modulePerms) return false;
+  // Manage is an independent oversight capability: it opens the module and its
+  // overview, but does not silently grant Create/Edit/Delete. Client scope stays enforced.
+  return !!(modulePerms[action] === true ||
+    (action === "view" && modulePerms.manage === true) ||
+    (action === "view" && modulePerms === V) || modulePerms === F);
+}
+app.get("/api/me", async (req, res) => {
   const u = req.user;
-  res.json({ id: u.id, name: u.name, email: u.email, role: u.role, access: ACCESS[u.role] || {} });
+  const permissions = await effectivePermissions(u);
+  const clients = (await pool.query("SELECT client_key FROM aos_user_client_access WHERE user_id=$1 ORDER BY client_key", [u.id])).rows.map(x => x.client_key);
+  res.json({ id:u.id, name:u.name, email:u.email, role:u.role, roleId:u.role_id || null, access:ACCESS[u.role] || {}, permissions, clientScope:{ mode: u.client_scope_mode || "all", clients } });
 });
 
-// 1) Role check — je list ma nathi e 403.
-app.use("/api", (req, res, next) => {
-  const need = resolveModule(req);
-  const role = req.user.role;
-  let allowed = false;
-  if (need === AUTH) allowed = true;
-  else if (need) {
-    const level = accessLevel(role, need);
-    allowed = level === F || (level === V && SAFE_METHODS.has(req.method));
+// API authorization: each action is independent; unknown routes remain denied.
+app.use("/api", async (req, res, next) => {
+  try {
+    const need = resolveModule(req);
+    if (need !== AUTH) {
+      if (!need) return res.status(403).json({ error: "Route access denied." });
+      const action = permissionAction(req.method, req.path);
+      if (!(await userCan(req.user, need, action))) return res.status(403).json({ error: "Aa action mate permission nathi." });
+      // Financial fields embedded in Work/Calendar records still require explicit Payments write access.
+      if (need !== "payments" && !SAFE_METHODS.has(req.method) && containsMoneyInput(req.body)) {
+        const moneyAction = req.method === "DELETE" ? "delete" : action;
+        if (!(await userCan(req.user,"payments",moneyAction))) return res.status(403).json({error:"Financial fields mate Payments permission joie."});
+      }
+    } else if (/^\/files\/f_[a-f0-9]{32}$/.test(req.path)) {
+      if (!(await userCan(req.user,"clients","view")) && !(await userCan(req.user,"work","view"))) return res.status(403).json({error:"File access denied."});
+    }
+    const keys = await allowedClientKeys(req.user);
+    req.clientScopeKeys = keys;
+    if (keys !== null) {
+      if (/^\/(activity|backups?|backup|restore)(\/|$)/.test(req.path)) {
+        return res.status(403).json({ error: "Aa audit/backup endpoint client-scoped access ma available nathi." });
+      }
+      if (req.path === "/files/" || /^\/files\//.test(req.path)) {
+        if (!(await userCan(req.user,"clients","view")) && !(await userCan(req.user,"work","view"))) return res.status(403).json({error:"File access denied."});
+        const fileId = req.path.split("/").pop();
+        const fileData = await loadData();
+        const refs = findFileScopes(fileData, fileId);
+        if (!refs.length || !refs.some(aliasSet => aliasSet.length === 0 || aliasSet.some(key => keys.has(key)))) return res.status(404).json({error:"File not found."});
+      }
+      if (!(await assertClientScopeRequest(req, keys))) return res.status(404).json({error:"Record not found."});
+      const orig = res.json.bind(res);
+      res.json = (body) => {
+        body = filterClientScopedResponse(req.path, body, keys);
+        if (!canMoney(req.user) && /^\/(clients|packages|one-time-jobs|calendar|festival-orders)/.test(req.path)) body=stripMoney(req.path, body);
+        return orig(body);
+      };
+    } else if (!canMoney(req.user)) {
+      const orig = res.json.bind(res);
+      res.json = (body) => orig(stripMoney(req.path, body));
+    }
+    next();
+  } catch (e) { console.error("Permission check failed", e); res.status(500).json({error:"Permission check failed."}); }
+});
+
+// ---- Custom role and client access APIs (Owner only) -------------------
+function ownerOnly(req,res,next){ if(req.user.role!=="owner") return res.status(403).json({error:"Owner access required."}); next(); }
+app.get("/api/roles", ownerOnly, async (req,res)=>{
+  const rows=(await pool.query("SELECT id,slug,name,permissions,is_system,created_at,updated_at FROM aos_roles ORDER BY is_system DESC,name")).rows;
+  res.json(rows);
+});
+app.post("/api/roles", ownerOnly, async (req,res)=>{
+  try {
+    const name=String(req.body.name||"").trim().slice(0,80);
+    const slug=String(req.body.slug||name.toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"")||("custom_"+Date.now().toString(36))).slice(0,60);
+    const permissions=req.body.permissions;
+    if(!name || !/^[a-z0-9_]+$/.test(slug) || !permissions || typeof permissions!=="object" || Array.isArray(permissions)) return res.status(400).json({error:"Valid role name and permissions required."});
+    const cleanPermissions=validateRolePermissions(permissions);
+    if(!cleanPermissions) return res.status(400).json({error:"Invalid permission matrix. Check module names and boolean permission values."});
+    const {rows}=await pool.query("INSERT INTO aos_roles(slug,name,permissions) VALUES($1,$2,$3) RETURNING *",[slug,name,JSON.stringify(cleanPermissions)]);
+    res.status(201).json(rows[0]);
+  } catch(e){ if(e.code==="23505") return res.status(409).json({error:"Role slug already exists."}); res.status(500).json({error:"Could not create role."}); }
+});
+app.put("/api/roles/:id", ownerOnly, async(req,res)=>{
+  try {
+    const id=Number(req.params.id); const old=(await pool.query("SELECT * FROM aos_roles WHERE id=$1",[id])).rows[0];
+    if(!old) return res.status(404).json({error:"Role not found."});
+    if(old.is_system) return res.status(403).json({error:"System roles are protected. Duplicate to customize."});
+    const name=String(req.body.name||old.name).trim().slice(0,80);
+    const permissions=req.body.permissions===undefined ? old.permissions : validateRolePermissions(req.body.permissions);
+    if(!name || !permissions) return res.status(400).json({error:"Invalid role name or permission matrix."});
+    const {rows}=await pool.query("UPDATE aos_roles SET name=$1,permissions=$2,updated_at=now() WHERE id=$3 RETURNING *",[name,JSON.stringify(permissions),id]);
+    await pool.query("UPDATE users SET session_version=session_version+1 WHERE role_id=$1",[id]); res.json(rows[0]);
+  }catch(e){res.status(500).json({error:"Could not update role."});}
+});
+app.delete("/api/roles/:id", ownerOnly, async(req,res)=>{
+  const id=Number(req.params.id); const r=(await pool.query("SELECT is_system FROM aos_roles WHERE id=$1",[id])).rows[0];
+  if(!r) return res.status(404).json({error:"Role not found."}); if(r.is_system) return res.status(403).json({error:"System role cannot be deleted."});
+  if((await pool.query("SELECT 1 FROM users WHERE role_id=$1 LIMIT 1",[id])).rowCount) return res.status(409).json({error:"Role is assigned to members."});
+  await pool.query("DELETE FROM aos_roles WHERE id=$1",[id]); res.json({ok:true});
+});
+app.get("/api/users/:id/access", ownerOnly, async(req,res)=>{
+  const id=Number(req.params.id); const u=(await pool.query("SELECT id,role,role_id,client_scope_mode FROM users WHERE id=$1",[id])).rows[0]; if(!u)return res.status(404).json({error:"Member not found."});
+  const clients=(await pool.query("SELECT client_key FROM aos_user_client_access WHERE user_id=$1 ORDER BY client_key",[id])).rows.map(x=>x.client_key);
+  res.json({user:u,permissions:await effectivePermissions(u),clientKeys:clients,clientScope:u.client_scope_mode||"all"});
+});
+app.put("/api/users/:id/access", ownerOnly, async(req,res)=>{
+  const id=Number(req.params.id); const u=(await pool.query("SELECT id,role FROM users WHERE id=$1",[id])).rows[0]; if(!u)return res.status(404).json({error:"Member not found."}); if(u.role==="owner")return res.status(403).json({error:"Owner access is immutable."});
+  const roleId=req.body.roleId===null?null:Number(req.body.roleId);
+  const scopeMode=req.body.clientScopeMode === "selected" ? "selected" : req.body.clientScopeMode === "all" ? "all" : null;
+  const clientKeys=Array.isArray(req.body.clientKeys)?[...new Set(req.body.clientKeys.map(x=>String(x).trim().slice(0,240)).filter(Boolean))]:[];
+  if(roleId!==null) {
+    const roleRow=(await pool.query("SELECT slug FROM aos_roles WHERE id=$1",[roleId])).rows[0];
+    if(!roleRow)return res.status(400).json({error:"Role not found."});
+    if(roleRow.slug === "owner")return res.status(400).json({error:"Owner template cannot be assigned to a team member."});
   }
-  if (!allowed) {
-    return res.status(403).json({ error: "Aa kaam mate tamari pase permission nathi." });
+  if(!scopeMode)return res.status(400).json({error:"Client scope mode must be all or selected."});
+  // Expand each selected canonical client key to all known aliases for reliable filtering.
+  const d=await loadData(); const allClients=buildClients(d.payments,d.clientIds||{}); const expanded=new Set();
+  for(const key of clientKeys){
+    expanded.add(key);
+    const c=allClients.find(x=>String(x.clientKey||x.clientId||x.mobile||x.clientName)===key);
+    if(c) {
+      if(c.clientId) expanded.add(String(c.clientId).trim());
+      if(c.mobile) expanded.add(String(c.mobile).trim());
+      if(c.clientName && allClients.filter(x=>String(x.clientName||"").trim().toLowerCase()===String(c.clientName).trim().toLowerCase()).length===1) expanded.add(String(c.clientName).trim());
+    }
   }
-  // Jene paisa no access nathi, tena response maanthi paisa na fields kadhi nakho.
-  if (!canMoney(role) && /^\/(clients|packages|one-time-jobs|calendar|festival-orders)/.test(req.path)) {
-    const orig = res.json.bind(res);
-    res.json = (body) => orig(stripMoney(req.path, body));
-  }
-  next();
+  const db=await pool.connect(); try{await db.query("BEGIN"); await db.query("UPDATE users SET role_id=$1,client_scope_mode=$2,session_version=session_version+1 WHERE id=$3",[roleId,scopeMode,id]); await db.query("DELETE FROM aos_user_client_access WHERE user_id=$1",[id]); if(scopeMode==="selected") for(const key of expanded) await db.query("INSERT INTO aos_user_client_access(user_id,client_key) VALUES($1,$2) ON CONFLICT DO NOTHING",[id,key]); await db.query("COMMIT"); res.json({ok:true,requiresRelogin:true});}catch(e){await db.query("ROLLBACK");res.status(500).json({error:"Could not update member access."});}finally{db.release();}
 });
 
 // ---- Team management (Owner only: module "team") ----------------------
@@ -2016,15 +2311,15 @@ function tempPassword() {
   const a = "abcdefghjkmnpqrstuvwxyzACDEFGHJKLMNPQRSTUVWXYZ23456789";
   return Array.from(crypto.randomBytes(10), (b) => a[b % a.length]).join("");
 }
-const USER_COLS = "id, email, name, role, active, must_change_password, created_at, last_login_at";
+const USER_COLS = "id, email, name, role, role_id, client_scope_mode, active, must_change_password, created_at, last_login_at";
 
-app.get("/api/users", async (req, res) => {
+app.get("/api/users", ownerOnly, async (req, res) => {
   try {
-    res.json((await pool.query(`SELECT ${USER_COLS} FROM users ORDER BY id`)).rows);
+    res.json((await pool.query(`SELECT ${USER_COLS}, (SELECT name FROM aos_roles WHERE id=users.role_id) AS assigned_role_name FROM users ORDER BY id`)).rows);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post("/api/users", async (req, res) => {
+app.post("/api/users", ownerOnly, async (req, res) => {
   try {
     const name = String(req.body.name || "").trim();
     const email = String(req.body.email || "").trim().toLowerCase();
@@ -2045,7 +2340,7 @@ app.post("/api/users", async (req, res) => {
   }
 });
 
-app.put("/api/users/:id", async (req, res) => {
+app.put("/api/users/:id", ownerOnly, async (req, res) => {
   try {
     const id = Number(req.params.id);
     const t = (await pool.query("SELECT id, name, role, active FROM users WHERE id = $1", [id])).rows[0];
@@ -2066,7 +2361,7 @@ app.put("/api/users/:id", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post("/api/users/:id/reset-password", async (req, res) => {
+app.post("/api/users/:id/reset-password", ownerOnly, async (req, res) => {
   try {
     const id = Number(req.params.id);
     const t = (await pool.query("SELECT id, name, role FROM users WHERE id = $1", [id])).rows[0];
@@ -2316,7 +2611,8 @@ app.get("/api/activity", async (req, res) => {
 
 app.get("/api/payments", async (req, res) => {
   const data = await loadData();
-  res.json(data.payments);
+  const keys = await allowedClientKeys(req.user);
+  res.json(data.payments.filter(p => clientAllowed(p, keys)));
 });
 
 app.post("/api/payments", async (req, res) => {
@@ -2393,10 +2689,12 @@ app.post("/api/payments/:id/duplicate", async (req, res) => {
 app.get("/api/clients", async (req, res) => {
   const data = await loadData();
   const month = req.query.month;
+  const keys = await allowedClientKeys(req.user);
   const payments = (month && month !== "all")
-    ? data.payments.filter((p) => (p.date || "").slice(0, 7) === month)
-    : data.payments;
-  res.json(buildClients(payments, data.clientIds));
+    ? data.payments.filter((p) => (p.date || "").slice(0, 7) === month && clientAllowed(p, keys))
+    : data.payments.filter(p => clientAllowed(p, keys));
+  const clients = buildClients(payments, data.clientIds);
+  res.json(keys ? clients.filter(c => keys.has(String(c.clientId || c.mobile || c.clientName || "").trim())) : clients);
 });
 
 /* ---------------------------------------------------------------------- */
@@ -2404,8 +2702,8 @@ app.get("/api/clients", async (req, res) => {
 /* ---------------------------------------------------------------------- */
 
 app.get("/api/leads", async (req, res) => {
-  const data = await loadData();
-  res.json(data.leads);
+  const data = await loadData(); const keys=await allowedClientKeys(req.user);
+  res.json(data.leads.filter(x=>clientAllowed(x,keys)));
 });
 
 app.post("/api/leads", async (req, res) => {
@@ -2786,7 +3084,8 @@ function matchesClient(entity, clientKey) {
 
 app.get("/api/one-time-jobs", async (req, res) => {
   const data = await loadData();
-  const list = data.oneTimeJobs.filter((j) => matchesClient(j, req.query.client));
+  const keys = await allowedClientKeys(req.user);
+  const list = data.oneTimeJobs.filter((j) => matchesClient(j, req.query.client) && clientAllowed(j, keys));
   res.json(list);
 });
 
@@ -2794,6 +3093,7 @@ app.get("/api/one-time-jobs/:id", async (req, res) => {
   const data = await loadData();
   const job = data.oneTimeJobs.find((j) => j.id === req.params.id);
   if (!job) return res.status(404).json({ error: "One-time job not found" });
+  if (!clientAllowed(job, await allowedClientKeys(req.user))) return res.status(404).json({error:"Record not found."});
   res.json(job);
 });
 
@@ -2883,7 +3183,8 @@ app.delete("/api/one-time-jobs/:id/payments/:entryId", async (req, res) => {
 
 app.get("/api/packages", async (req, res) => {
   const data = await loadData();
-  const list = data.packages.filter((p) => matchesClient(p, req.query.client)).map(enrichPackage);
+  const keys = await allowedClientKeys(req.user);
+  const list = data.packages.filter((p) => matchesClient(p, req.query.client) && clientAllowed(p, keys)).map(enrichPackage);
   res.json(list);
 });
 
@@ -2891,6 +3192,7 @@ app.get("/api/packages/:id", async (req, res) => {
   const data = await loadData();
   const pkg = data.packages.find((p) => p.id === req.params.id);
   if (!pkg) return res.status(404).json({ error: "Package not found" });
+  if (!clientAllowed(pkg, await allowedClientKeys(req.user))) return res.status(404).json({error:"Record not found."});
   res.json(enrichPackage(pkg));
 });
 
@@ -3160,7 +3462,8 @@ const nextWorkId = (list, prefix) => {
 const cleanText = (v, fallback="") => String(v ?? fallback).trim();
 
 app.get("/api/work/summary", async (req,res) => {
-  const d=await loadData();
+  const d=await loadData(); const keys=await allowedClientKeys(req.user);
+  if(keys!==null) for(const field of ["contentProduction","shoots","socialMediaPosts","monthlyCycles","festivalOrders"]) if(Array.isArray(d[field])) d[field]=d[field].filter(x=>clientAllowed(x,keys));
   const today=new Date().toISOString().slice(0,10);
   res.json({
     production:{total:d.contentProduction.length,active:d.contentProduction.filter(x=>x.stage!=="Completed").length,completed:d.contentProduction.filter(x=>x.stage==="Completed").length,overdue:d.contentProduction.filter(x=>x.stage!=="Completed" && (x.dueDate||"")<today && x.dueDate).length},
@@ -3388,7 +3691,7 @@ app.post("/api/festival-orders", async (req, res) => {
       clientMobile: festStr(b.clientMobile) || (lead ? lead.mobile : ""),
       instagram: festStr(b.instagram) || (lead ? lead.instagram : ""),
       plan: festStr(b.plan) || "₹299",
-      amount: canMoney(req.user.role) ? Number(b.amount) || 0 : 0,
+      amount: canMoney(req.user) ? Number(b.amount) || 0 : 0,
       driveLink: festStr(b.driveLink), notes: festStr(b.notes),
       stage: "Lead", postsTotal: FEST_TOTAL_POSTS, postsSent: 0, paymentHistory: [],
       createdDate: festToday(), stageDates: { Lead: festToday() }, activity: []
@@ -3407,7 +3710,7 @@ app.put("/api/festival-orders/:id", async (req, res) => {
     const f = await festFind(req, res); if (!f) return;
     const { data, idx, x } = f, b = req.body || {};
     ["clientName", "businessName", "clientMobile", "instagram", "plan", "driveLink", "notes"].forEach((k) => { if (b[k] !== undefined) x[k] = festStr(b[k]); });
-    if (b.amount !== undefined && canMoney(req.user.role)) x.amount = Math.max(Number(b.amount) || 0, 0);
+    if (b.amount !== undefined && canMoney(req.user)) x.amount = Math.max(Number(b.amount) || 0, 0);
     const up = festUpgrade(x);
     festSettleStage(up, req.user);
     data.festivalOrders[idx] = up;
@@ -3774,7 +4077,7 @@ app.get("/api/backups/:id/download", async (req, res) => {
 
 const TASK_PRIORITIES = ["Urgent", "High", "Medium", "Low"];
 const TASK_STATUSES = ["Open", "In Progress", "Review", "Done"];
-const isOwnerOrManager = (role) => role === "owner" || role === "manager";
+const isOwnerOrManager = (user) => user?.role === "owner" || user?.permissions?.tasks?.manage === true;
 const taskToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
 function normalizeTaskDate(value) {
@@ -3801,6 +4104,7 @@ function taskOut(row) {
     status,
     createdBy: row.created_by == null ? "" : String(row.created_by),
     createdByName: row.created_by_name || "",
+    clientKey: row.client_key || "",
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : "",
     completedAt,
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : "",
@@ -3809,7 +4113,7 @@ function taskOut(row) {
 }
 
 function taskCanSee(row, user) {
-  return isOwnerOrManager(user.role) || Number(row.assigned_to) === Number(user.id) || Number(row.created_by) === Number(user.id);
+  return isOwnerOrManager(user) || Number(row.assigned_to) === Number(user.id) || Number(row.created_by) === Number(user.id);
 }
 
 app.get("/api/task-assignees", async (req, res) => {
@@ -3824,12 +4128,14 @@ app.get("/api/task-assignees", async (req, res) => {
 
 app.get("/api/tasks", async (req, res) => {
   try {
+    const scopeKeys=await allowedClientKeys(req.user);
     const { rows } = await pool.query(`
       SELECT * FROM tasks
-      WHERE $1::boolean OR assigned_to = $2 OR created_by = $2
+      WHERE ($1::boolean OR assigned_to = $2 OR created_by = $2)
+        AND ($3::boolean OR client_key IS NULL OR client_key = ANY($4::text[]))
       ORDER BY CASE status WHEN 'Open' THEN 1 WHEN 'In Progress' THEN 2 WHEN 'Review' THEN 3 ELSE 4 END,
                due_date NULLS LAST, created_at DESC
-    `, [isOwnerOrManager(req.user.role), req.user.id]);
+    `, [isOwnerOrManager(req.user), req.user.id, scopeKeys===null, scopeKeys===null?[]:[...scopeKeys]]);
     res.json(rows.map(taskOut));
   } catch (err) {
     console.error("Task list failed:", err.message);
@@ -3853,10 +4159,14 @@ app.post("/api/tasks", async (req, res) => {
     const dueDate = normalizeTaskDate(b.dueDate);
     const id = "TSK-" + crypto.randomBytes(5).toString("hex");
     const completedAt = status === "Done" ? new Date() : null;
+    const taskClientKey=cleanText(b.clientKey);
+    const scopeKeys=await allowedClientKeys(req.user);
+    if(taskClientKey && !(await userCan(req.user,"clients","view"))) return res.status(403).json({error:"Client link karva Clients view permission joie."});
+    if(taskClientKey && scopeKeys!==null && !scopeKeys.has(taskClientKey)) return res.status(404).json({error:"Client access nathi."});
     const { rows } = await db.query(`
-      INSERT INTO tasks (id,title,notes,assigned_to,assigned_to_name,priority,due_date,status,created_by,created_by_name,completed_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *
-    `, [id, title, cleanText(b.notes).slice(0, 2000), member.rows[0].id, member.rows[0].name, priority, dueDate, status, req.user.id, req.user.name, completedAt]);
+      INSERT INTO tasks (id,title,notes,assigned_to,assigned_to_name,priority,due_date,status,created_by,created_by_name,completed_at,client_key)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *
+    `, [id, title, cleanText(b.notes).slice(0, 2000), member.rows[0].id, member.rows[0].name, priority, dueDate, status, req.user.id, req.user.name, completedAt, taskClientKey || null]);
     await logActivity(db, req.user, "task_created", "task", id, `${req.user.name} assigned "${title}" to ${member.rows[0].name}`, { status, priority, dueDate });
     res.status(201).json(taskOut(rows[0]));
   } catch (err) {
@@ -3871,9 +4181,13 @@ app.put("/api/tasks/:id", async (req, res) => {
     const found = await db.query("SELECT * FROM tasks WHERE id = $1 FOR UPDATE", [req.params.id]);
     const current = found.rows[0];
     if (!current) return res.status(404).json({ error: "Task malyu nahi." });
+    const scopeKeys=await allowedClientKeys(req.user);
+    if (scopeKeys!==null && current.client_key && !scopeKeys.has(String(current.client_key))) return res.status(404).json({error:"Task not found."});
     if (!taskCanSee(current, req.user)) return res.status(403).json({ error: "Aa task tamaru nathi." });
     const b = req.body || {};
-    const canEditAll = isOwnerOrManager(req.user.role) || Number(current.created_by) === Number(req.user.id);
+    if(b.clientKey!==undefined && b.clientKey && !(await userCan(req.user,"clients","view"))) return res.status(403).json({error:"Client link karva Clients view permission joie."});
+    if(b.clientKey!==undefined && scopeKeys!==null && b.clientKey && !scopeKeys.has(String(b.clientKey))) return res.status(404).json({error:"Client access nathi."});
+    const canEditAll = isOwnerOrManager(req.user) || req.user.permissions?.tasks?.edit === true || Number(current.created_by) === Number(req.user.id);
     const hasDetails = ["title", "notes", "priority", "dueDate", "assignedTo"].some((key) => b[key] !== undefined);
     if (hasDetails && !canEditAll) return res.status(403).json({ error: "Aa task tame edit nathi kari shakta, matra status badli shako." });
 
@@ -3901,9 +4215,9 @@ app.put("/api/tasks/:id", async (req, res) => {
     const completedAt = status === "Done" ? (current.completed_at || new Date()) : null;
     const { rows } = await db.query(`
       UPDATE tasks SET title=$1, notes=$2, priority=$3, due_date=$4, assigned_to=$5, assigned_to_name=$6,
-        status=$7, completed_at=$8, updated_at=now()
-      WHERE id=$9 RETURNING *
-    `, [title, notes, priority, dueDate, assignee, assigneeName, status, completedAt, req.params.id]);
+        status=$7, completed_at=$8, client_key=$9, updated_at=now()
+      WHERE id=$10 RETURNING *
+    `, [title, notes, priority, dueDate, assignee, assigneeName, status, completedAt, b.clientKey===undefined?current.client_key:(cleanText(b.clientKey)||null), req.params.id]);
     await logActivity(db, req.user, "task_updated", "task", current.id, `${req.user.name} updated task "${title}"`, { status, priority, dueDate });
     res.json(taskOut(rows[0]));
   } catch (err) {
@@ -3918,7 +4232,9 @@ app.delete("/api/tasks/:id", async (req, res) => {
     const found = await db.query("SELECT * FROM tasks WHERE id = $1 FOR UPDATE", [req.params.id]);
     const task = found.rows[0];
     if (!task) return res.status(404).json({ error: "Task malyu nahi." });
-    if (!(isOwnerOrManager(req.user.role) || Number(task.created_by) === Number(req.user.id))) {
+    const scopeKeys=await allowedClientKeys(req.user);
+    if (scopeKeys!==null && task.client_key && !scopeKeys.has(String(task.client_key))) return res.status(404).json({error:"Task not found."});
+    if (!taskCanSee(task, req.user)) {
       return res.status(403).json({ error: "Aa task tame delete nathi kari shakta." });
     }
     await db.query("DELETE FROM tasks WHERE id = $1", [req.params.id]);
@@ -3934,6 +4250,8 @@ app.get("/api/tasks/:id/activity", async (req, res) => {
   try {
     const task = (await pool.query("SELECT * FROM tasks WHERE id = $1", [req.params.id])).rows[0];
     if (!task) return res.status(404).json({ error: "Task malyu nahi." });
+    const scopeKeys=await allowedClientKeys(req.user);
+    if (scopeKeys!==null && task.client_key && !scopeKeys.has(String(task.client_key))) return res.status(404).json({error:"Task not found."});
     if (!taskCanSee(task, req.user)) return res.status(403).json({ error: "Aa task ni activity jovani permission nathi." });
     const { rows } = await pool.query(
       "SELECT id, at, user_name, action, summary FROM activity_log WHERE entity = 'task' AND entity_id = $1 ORDER BY id DESC LIMIT 30",
@@ -3967,8 +4285,8 @@ app.put("/api/settings", async (req, res) => {
 /* ---------------------------------------------------------------------- */
 
 app.get("/api/dashboard", async (req, res) => {
-  const data = await loadData();
-  res.json(buildDashboard(data.payments, req.query.month));
+  const data = await loadData(); const keys=await allowedClientKeys(req.user);
+  res.json(buildDashboard(data.payments.filter(p=>clientAllowed(p,keys)), req.query.month));
 });
 
 /* ---------------------------------------------------------------------- */
@@ -3976,7 +4294,10 @@ app.get("/api/dashboard", async (req, res) => {
 /* ---------------------------------------------------------------------- */
 
 app.get("/api/overview", async (req, res) => {
-  const data = await loadData();
+  const data = await loadData(); const keys=await allowedClientKeys(req.user);
+  if(keys!==null){
+    for(const field of ["payments","leads","oneTimeJobs","packages","contentProduction","shoots","designs","socialMediaPosts","monthlyCycles","festivalOrders"]) if(Array.isArray(data[field])) data[field]=data[field].filter(x=>clientAllowed(x,keys));
+  }
   res.json(buildOverview(data, req.query.month));
 });
 
@@ -4000,13 +4321,15 @@ app.get("/api/reports", async (req, res) => {
   const data = await loadData();
   const type = req.query.type || "monthly";
   const status = req.query.status || "";
-  const payments = filterPaymentsByRange(data.payments, req.query.from, req.query.to);
+  const keys=await allowedClientKeys(req.user);
+  const payments = filterPaymentsByRange(data.payments.filter(p=>clientAllowed(p,keys)), req.query.from, req.query.to);
   res.json(buildReport(payments, type, status));
 });
 
 app.get("/api/reports/top-clients", async (req, res) => {
   const data = await loadData();
-  const payments = filterPaymentsByRange(data.payments, req.query.from, req.query.to);
+  const keys=await allowedClientKeys(req.user);
+  const payments = filterPaymentsByRange(data.payments.filter(p=>clientAllowed(p,keys)), req.query.from, req.query.to);
   const clients = buildClients(payments, data.clientIds)
     .sort((a, b) => b.totalBusiness - a.totalBusiness)
     .slice(0, 10)
@@ -4024,8 +4347,8 @@ app.get("/api/reports/top-clients", async (req, res) => {
 /* ---------------------------------------------------------------------- */
 
 app.get("/api/export/csv", async (req, res) => {
-  const data = await loadData();
-  const csv = paymentsToCsv(data.payments);
+  const data = await loadData(); const keys=await allowedClientKeys(req.user);
+  const csv = paymentsToCsv(data.payments.filter(p=>clientAllowed(p,keys)));
   res.setHeader("Content-Type", "text/csv");
   res.setHeader("Content-Disposition", `attachment; filename="payments-export-${Date.now()}.csv"`);
   res.send(csv);
@@ -4040,8 +4363,8 @@ app.get("/api/export/expenses-csv", async (req, res) => {
 });
 
 app.get("/api/export/leads-csv", async (req, res) => {
-  const data = await loadData();
-  const csv = leadsToCsv(data.leads);
+  const data = await loadData(); const keys=await allowedClientKeys(req.user);
+  const csv = leadsToCsv(data.leads.filter(l=>clientAllowed(l,keys)));
   res.setHeader("Content-Type", "text/csv");
   res.setHeader("Content-Disposition", `attachment; filename="leads-export-${Date.now()}.csv"`);
   res.send(csv);

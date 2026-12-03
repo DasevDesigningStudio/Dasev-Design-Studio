@@ -161,6 +161,13 @@
     </section>
 
     <!-- ======================= DASHBOARD ======================= -->
+    <section class="view" id="view-no-access">
+      <div class="card" style="max-width:720px;margin:36px auto;padding:28px;text-align:center">
+        <h2>Access not assigned</h2>
+        <p style="color:var(--text-muted)">Your AgencyOS account does not currently have access to any module. Please contact the Owner to assign a role and permissions.</p>
+      </div>
+    </section>
+
     <section class="view active" id="view-dashboard">
       <div class="view-header">
         <div>
@@ -530,6 +537,9 @@
               <input type="text" id="taskTitle" maxlength="140" required />
               <label class="lbl" for="taskAssignee">Assign to *</label>
               <select id="taskAssignee" required></select>
+              <label class="lbl" for="taskClient">Client (optional)
+                <select id="taskClient"><option value="">General task (no client)</option></select>
+              </label>
               <div class="form-row">
                 <div>
                   <label class="lbl" for="taskStatus">Status</label>

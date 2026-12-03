@@ -93,6 +93,12 @@
     getLeads: () => api("/api/leads"),
     getMe: () => api("/api/me"),
     getUsers: () => api("/api/users"),
+    getRoles: () => api("/api/roles"),
+    createRole: (d) => api("/api/roles", {method:"POST", body:JSON.stringify(d)}),
+    updateRole: (id,d) => api(`/api/roles/${id}`, {method:"PUT", body:JSON.stringify(d)}),
+    deleteRole: (id) => api(`/api/roles/${id}`, {method:"DELETE"}),
+    getUserAccess: (id) => api(`/api/users/${id}/access`),
+    updateUserAccess: (id,d) => api(`/api/users/${id}/access`, {method:"PUT", body:JSON.stringify(d)}),
     createUser: (d) => api("/api/users", { method: "POST", body: JSON.stringify(d) }),
     updateUser: (id, d) => api(`/api/users/${id}`, { method: "PUT", body: JSON.stringify(d) }),
     resetUserPassword: (id) => api(`/api/users/${id}/reset-password`, { method: "POST" }),
@@ -481,7 +487,7 @@
       const list = byDate[calFmt(c)] || [];
       html = list.length
         ? `<div class="cal-agenda-list" style="padding:8px;">${list.map(calChip).join("")}</div>`
-        : `<div class="cal-empty">Aa divas ma kai nathi. <a href="#" id="calEmptyAdd">Event add karo</a></div>`;
+        : `<div class="cal-empty">Aa divas ma kai nathi. ${canAction("calendar","create") ? '<a href="#" id="calEmptyAdd">Event add karo</a>' : ""}</div>`;
     } else {
       let any = false;
       for (let i = 0; i < 60; i++) {
@@ -514,7 +520,10 @@
     $("#calStartInput").value = ev ? ev.startTime || "" : "";
     $("#calEndInput").value = ev ? ev.endTime || "" : "";
     $("#calNotesInput").value = ev ? ev.notes || "" : "";
-    $("#calEventDeleteBtn").hidden = !ev;
+    const canSave = ev ? canAction("calendar","edit") : canAction("calendar","create");
+    $("#calEventDeleteBtn").hidden = !ev || !canAction("calendar","delete");
+    [$("#calTitleInput"), $("#calDateInput"), $("#calAllDayInput"), $("#calStartInput"), $("#calEndInput"), $("#calNotesInput")].forEach(el => { if (el) el.disabled = !canSave; });
+    $("#calEventForm button[type=submit]").textContent = canSave ? "Save Event" : "Close";
     syncCalAllDay();
     $("#calEventOverlay").hidden = false;
     $("#calTitleInput").focus();
@@ -572,14 +581,14 @@
       if (chip) {
         const ev = CAL.events.find((x) => x.id === chip.dataset.evid);
         if (!ev) return;
-        ev.source === "manual" ? openCalEventModal(ev) : openCalDetail(ev);
+        ev.source === "manual" && (canAction("calendar","edit") || canAction("calendar","delete")) ? openCalEventModal(ev) : openCalDetail(ev);
         return;
       }
       const more = e.target.closest("[data-gotoday]");
       if (more) { CAL.cursor = calParse(more.dataset.gotoday); CAL.view = "day"; drawCalendar(); return; }
       if (e.target.id === "calEmptyAdd") { e.preventDefault(); openCalEventModal(null, calFmt(CAL.cursor)); return; }
       const cell = e.target.closest("[data-date]");
-      if (cell) openCalEventModal(null, cell.dataset.date);
+      if (cell && canAction("calendar","create")) openCalEventModal(null, cell.dataset.date);
     });
 
     $("#calAllDayInput")?.addEventListener("change", syncCalAllDay);
@@ -589,6 +598,8 @@
 
     $("#calEventForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
+      const canSave = CAL.editingId ? canAction("calendar","edit") : canAction("calendar","create");
+      if (!canSave) { closeCalEventModal(); return; }
       const payload = {
         title: $("#calTitleInput").value.trim(),
         date: $("#calDateInput").value,
@@ -3593,7 +3604,6 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     editingId: null, workKind: "post", editingWorkId: null
   };
 
-  const canFull = (m) => !!(state.me && state.me.access && state.me.access[m] === "full");
   const pkStatusClass = (s) => "pk-st-" + String(s || "").toLowerCase().replace(/\s+/g, "-");
   const pkTodayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   const pkAmountLabel = (p) => {
@@ -3631,7 +3641,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     PK.current = null;
     detail.hidden = true;
     listPage.hidden = false;
-    $("#pkAddBtn").style.display = canFull("payments") ? "" : "none";
+    $("#pkAddBtn").style.display = canAction("payments","create") ? "" : "none";
     if (can("clients")) {
       try { PK.clients = await Api.getClients("all"); } catch (_) { PK.clients = []; }
     }
@@ -3674,7 +3684,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   // Per-type progress (Posts / Reels / Stories) + one-click "log 1 done today"
   function pkMiniBars(p) {
     const pr = p.progress || {};
-    const quick = canFull("calendar") && p.status !== "Cancelled";
+    const quick = canAction("calendar","edit") && p.status !== "Cancelled";
     return `<div class="pk-mini">${["post", "reel", "story"].map((k) => {
       const kk = PK_KINDS[k];
       const c = pr[kk.key] || { total: 0, done: 0, percent: 0 };
@@ -3734,7 +3744,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     const p = PK.current;
     const tabs = pkPkgTabs();
     if (!tabs.some((t) => t[0] === PK.tab)) PK.tab = "overview";
-    const editable = canFull("payments");
+    const editable = canAction("payments","edit");
     $("#pkDetailPage").innerHTML = `
       <a href="#packages" class="pk-back"><i class="fa-solid fa-arrow-left"></i> Design &amp; Reel Packages</a>
       <div class="view-header pk-detail-head">
@@ -3799,7 +3809,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         <div class="pk-deliv-line"><span>${c.done} Done</span><span>${c.pending} Pending</span></div>
         <div class="progress-bar"><div class="progress-fill" style="width:${c.percent}%"></div></div>
         <span class="pk-sub">${c.percent}% Complete</span>
-        ${canFull("calendar") ? `<button type="button" class="btn btn-outline btn-sm pk-log-big" data-pk-act="log-done" data-kind="${k}"><i class="fa-solid fa-plus"></i> Log 1 ${kk.label} done today</button>` : ""}
+        ${canAction("calendar","create") ? `<button type="button" class="btn btn-outline btn-sm pk-log-big" data-pk-act="log-done" data-kind="${k}"><i class="fa-solid fa-plus"></i> Log 1 ${kk.label} done today</button>` : ""}
       </div>`;
     }).join("");
 
@@ -3823,7 +3833,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     const kk = PK_KINDS[kind];
     const c = (p.progress && p.progress[kk.key]) || { total: 0, done: 0, pending: 0 };
     const works = (p.works || []).filter((w) => w.kind === kind);
-    const editable = canFull("calendar");
+    const editable = canAction("calendar","edit");
     const cols = [`${kk.label} Name`, kk.assignLabel, "Status"];
     if (kk.dateKey) cols.push(kk.dateLabel);
     cols.push("Due Date", "Completed Date");
@@ -3866,7 +3876,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       <td>${escapeHtml(h.reference) || "—"}</td>
       <td>${escapeHtml(h.addedBy) || "—"}</td>
       <td><span class="pk-work pk-st-completed">Received</span></td>
-      ${canFull("payments") ? `<td class="pk-row-actions"><button class="icon-btn-sm" title="Delete" data-pk-act="delete-payment" data-id="${escapeHtml(h.id)}"><i class="fa-solid fa-trash"></i></button></td>` : ""}
+      ${canAction("payments","delete") ? `<td class="pk-row-actions"><button class="icon-btn-sm" title="Delete" data-pk-act="delete-payment" data-id="${escapeHtml(h.id)}"><i class="fa-solid fa-trash"></i></button></td>` : ""}
     </tr>`).join("");
     return `<div class="pk-fin">
         <div class="card pk-fin-card"><span>Package Amount</span><b>${escapeHtml(pkAmountLabel(p))}</b></div>
@@ -3877,9 +3887,9 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       </div>
       <div class="card table-card">
         <div class="pk-tab-head"><h3>Payment Transactions</h3>
-          ${canFull("payments") ? `<button class="btn btn-primary btn-sm" data-pk-act="add-payment"><i class="fa-solid fa-plus"></i> Add Payment</button>` : ""}
+          ${canAction("payments","create") ? `<button class="btn btn-primary btn-sm" data-pk-act="add-payment"><i class="fa-solid fa-plus"></i> Add Payment</button>` : ""}
         </div>
-        <div class="table-scroll"><table class="data-table"><thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Reference</th><th>Added By</th><th>Status</th>${canFull("payments") ? "<th></th>" : ""}</tr></thead>
+        <div class="table-scroll"><table class="data-table"><thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Reference</th><th>Added By</th><th>Status</th>${canAction("payments","delete") ? "<th></th>" : ""}</tr></thead>
           <tbody>${rows}</tbody></table></div>
         ${hist.length ? "" : `<p class="muted" style="padding:16px 0 2px;">No payments recorded yet.</p>`}
       </div>`;
@@ -3920,6 +3930,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
 
   /* ----------------------- Add / Edit package ---------------------- */
   function openPkModal(pkg = null) {
+    if (pkg ? !canAction("payments","edit") : !canAction("payments","create")) { showToast("Aa action mate permission nathi.","error"); return; }
     PK.editingId = pkg ? pkg.id : null;
     $("#pkModalTitle").textContent = pkg ? "Edit Package" : "Add Package";
     $("#pkModalSaveText").textContent = pkg ? "Save Changes" : "Create Package";
@@ -3943,7 +3954,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     $("#pkfName").value = pkg ? pkg.name : "";
     $("#pkfCycle").innerHTML = pkOpts(PK_CYCLES, pkg ? pkg.billingCycle : "Monthly");
     $("#pkfAmount").value = pkg ? pkg.totalAmount : "";
-    $("#pkfAmount").disabled = !can("payments");
+    $("#pkfAmount").disabled = !(pkg ? canAction("payments","edit") : canAction("payments","create"));
     $("#pkfStart").value = pkg ? pkg.startDate : pkTodayStr();
     $("#pkfEnd").value = pkg ? pkg.endDate : "";
     $("#pkfManager").value = pkg ? (pkg.accountManager || "") : "";
@@ -3974,7 +3985,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       reels: { total: Number($("#pkfReels").value) || 0, cycle: $("#pkfReelsCycle").value },
       stories: { total: Number($("#pkfStories").value) || 0, cycle: $("#pkfStoriesCycle").value }
     };
-    if (can("payments")) payload.totalAmount = Number($("#pkfAmount").value) || 0;
+    if (canAction("payments",editing ? "edit" : "create")) payload.totalAmount = Number($("#pkfAmount").value) || 0;
 
     if (editing) {
       payload.clientId = editing.clientId;
@@ -4370,13 +4381,17 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     else state.workRows=await Api.getFestivalOrders();
     renderWorkRows();
   }
-  function workBtn(action,id,label,icon="fa-pen"){ return `<button class="btn btn-ghost btn-sm" data-work-action="${action}" data-id="${escW(id)}"><i class="fa-solid ${icon}"></i>${label}</button>`; }
+  function workBtn(action,id,label,icon="fa-pen"){
+    const permission = ({edit:["work","edit"],delete:["work","delete"],duplicate:["work","create"],stage:["work","edit"],revision:["work","create"],makecontent:["work","create"],cycleNext:["work","edit"],cyclePost:["work","create"],cycleReel:["work","create"]})[action];
+    if (permission && !canAction(permission[0],permission[1])) return "";
+    return `<button class="btn btn-ghost btn-sm" data-work-action="${action}" data-id="${escW(id)}"><i class="fa-solid ${icon}"></i>${label}</button>`;
+  }
   function renderWorkRows(){
     const rows=state.workRows||[], box=$("#workList"); if(!box)return;
     if(state.workTab==="festival"){ renderFestivalBoard(rows); return; }
     if(!rows.length){box.innerHTML='<div class="work-empty"><i class="fa-regular fa-folder-open"></i><br>No work records found.</div>';return;}
     if(state.workTab==="production") box.innerHTML=`<div style="overflow:auto"><table class="work-table"><thead><tr><th>Content</th><th>Client</th><th>Stage</th><th>Editor</th><th>Due</th><th>Priority</th><th>Actions</th></tr></thead><tbody>${rows.map(x=>`<tr><td><div class="work-title">${escW(x.contentTitle)}</div><div class="work-sub">${escW(x.type)} · ${escW(x.platform)}</div></td><td>${escW(x.clientName)}<div class="work-sub">${escW(x.clientMobile)}</div></td><td><span class="work-badge">${escW(x.stage)}</span></td><td>${escW(x.editor||"Unassigned")}</td><td>${escW(x.dueDate||"—")}</td><td>${escW(x.priority||"Medium")}</td><td class="work-actions">${workBtn("edit",x.id,"Edit")} ${workBtn("stage",x.id,"Next","fa-forward")} ${workBtn("revision",x.id,"Revision","fa-message")} ${workBtn("duplicate",x.id,"Copy","fa-copy")} ${workBtn("delete",x.id,"Delete","fa-trash")}</td></tr>`).join("")}</tbody></table></div>`;
-    else if(state.workTab==="social") box.innerHTML=`<div style="overflow:auto"><table class="work-table"><thead><tr><th>Post</th><th>Client</th><th>Platform</th><th>Schedule</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map(x=>`<tr><td><div class="work-title">${escW(x.title)}</div><div class="work-sub">${escW(x.contentType)}</div></td><td>${escW(x.clientName)}</td><td>${escW(x.platform)}</td><td>${escW(x.scheduledDate||"—")} ${escW(x.scheduledTime||"")}</td><td><span class="work-badge">${escW(x.status)}</span></td><td class="work-actions">${workBtn("edit",x.id,"Edit")} ${workBtn("delete",x.id,"Delete","fa-trash")}</td></tr>`).join("")}</tbody></table></div><div style="padding:18px;border-top:1px solid var(--border)"><div class="drawer-section-head"><h3>Monthly Execution Cycles</h3><button class="btn btn-primary btn-sm" data-work-action="addcycle">+ Add Cycle</button></div><div style="overflow:auto"><table class="work-table"><thead><tr><th>Client</th><th>Month</th><th>Stage</th><th>Delivery</th><th>Targets</th><th>Actions</th></tr></thead><tbody>${(state.workCycles||[]).map(c=>`<tr><td>${escW(c.clientName||"—")}</td><td>${escW(c.month)}</td><td><span class="work-badge">${escW(c.stage)}</span></td><td>${Number(c.completed?.posts||0)}P · ${Number(c.completed?.reels||0)}R · ${Number(c.completed?.stories||0)}S · ${Number(c.completed?.shoots||0)} Sh</td><td>${Number(c.targets?.posts||0)}P · ${Number(c.targets?.reels||0)}R · ${Number(c.targets?.stories||0)}S · ${Number(c.targets?.shoots||0)} Sh</td><td class="work-actions">${workBtn("cycleNext",c.id,"Next","fa-forward")}${workBtn("cyclePost",c.id,"+ Post","fa-plus")}${workBtn("cycleReel",c.id,"+ Reel","fa-plus")}</td></tr>`).join("")||'<tr><td colspan="6">No monthly cycles yet.</td></tr>'}</tbody></table></div></div>`;
+    else if(state.workTab==="social") box.innerHTML=`<div style="overflow:auto"><table class="work-table"><thead><tr><th>Post</th><th>Client</th><th>Platform</th><th>Schedule</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map(x=>`<tr><td><div class="work-title">${escW(x.title)}</div><div class="work-sub">${escW(x.contentType)}</div></td><td>${escW(x.clientName)}</td><td>${escW(x.platform)}</td><td>${escW(x.scheduledDate||"—")} ${escW(x.scheduledTime||"")}</td><td><span class="work-badge">${escW(x.status)}</span></td><td class="work-actions">${workBtn("edit",x.id,"Edit")} ${workBtn("delete",x.id,"Delete","fa-trash")}</td></tr>`).join("")}</tbody></table></div><div style="padding:18px;border-top:1px solid var(--border)"><div class="drawer-section-head"><h3>Monthly Execution Cycles</h3>${canAction("work","create") ? '<button class="btn btn-primary btn-sm" data-work-action="addcycle">+ Add Cycle</button>' : ""}</div><div style="overflow:auto"><table class="work-table"><thead><tr><th>Client</th><th>Month</th><th>Stage</th><th>Delivery</th><th>Targets</th><th>Actions</th></tr></thead><tbody>${(state.workCycles||[]).map(c=>`<tr><td>${escW(c.clientName||"—")}</td><td>${escW(c.month)}</td><td><span class="work-badge">${escW(c.stage)}</span></td><td>${Number(c.completed?.posts||0)}P · ${Number(c.completed?.reels||0)}R · ${Number(c.completed?.stories||0)}S · ${Number(c.completed?.shoots||0)} Sh</td><td>${Number(c.targets?.posts||0)}P · ${Number(c.targets?.reels||0)}R · ${Number(c.targets?.stories||0)}S · ${Number(c.targets?.shoots||0)} Sh</td><td class="work-actions">${workBtn("cycleNext",c.id,"Next","fa-forward")}${workBtn("cyclePost",c.id,"+ Post","fa-plus")}${workBtn("cycleReel",c.id,"+ Reel","fa-plus")}</td></tr>`).join("")||'<tr><td colspan="6">No monthly cycles yet.</td></tr>'}</tbody></table></div></div>`;
     else if(state.workTab==="shoots") box.innerHTML=`<div style="overflow:auto"><table class="work-table"><thead><tr><th>Shoot</th><th>Client</th><th>Date</th><th>Location</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map(x=>`<tr><td><div class="work-title">${escW(x.title)}</div><div class="work-sub">${escW(x.shootType)}</div></td><td>${escW(x.clientName)}</td><td>${escW(x.shootDate||"—")}</td><td>${escW(x.location||"—")}</td><td><span class="work-badge">${escW(x.status)}</span></td><td class="work-actions">${workBtn("edit",x.id,"Edit")} ${workBtn("makecontent",x.id,"Create Content","fa-film")} ${workBtn("delete",x.id,"Delete","fa-trash")}</td></tr>`).join("")}</tbody></table></div>`;
     else if(state.workTab==="designs") box.innerHTML=`<div style="overflow:auto"><table class="work-table"><thead><tr><th>Design</th><th>Client</th><th>Designer</th><th>Stage</th><th>Priority</th><th>Actions</th></tr></thead><tbody>${rows.map(x=>`<tr><td><div class="work-title">${escW(x.title)}</div><div class="work-sub">${escW(x.category)} · ${escW(x.aspectRatio)}</div></td><td>${escW(x.clientName)}</td><td>${escW(x.designer)}</td><td><span class="work-badge">${escW(x.stage)}</span></td><td>${escW(x.priority)}</td><td class="work-actions">${workBtn("edit",x.id,"Edit")} ${workBtn("delete",x.id,"Delete","fa-trash")}</td></tr>`).join("")}</tbody></table></div>`;
     else box.innerHTML=`<div style="overflow:auto"><table class="work-table"><thead><tr><th>Business</th><th>Client</th><th>Plan</th><th>Payment</th><th>Delivery</th><th>Stage</th><th>Actions</th></tr></thead><tbody>${rows.map(x=>`<tr><td><div class="work-title">${escW(x.businessName)}</div><div class="work-sub">${escW(x.instagram||"")}</div></td><td>${escW(x.clientName)}<div class="work-sub">${escW(x.clientMobile)}</div></td><td>${escW(x.plan)} · ₹${Number(x.amount||0).toLocaleString("en-IN")}</td><td><span class="work-badge">${escW(x.paymentStatus)}</span></td><td>${escW(x.deliveryStatus)}</td><td>${escW(x.stage)}</td><td class="work-actions">${workBtn("edit",x.id,"Edit")} ${workBtn("delete",x.id,"Delete","fa-trash")}</td></tr>`).join("")}</tbody></table></div>`;
@@ -4415,11 +4430,15 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     }
   }
 
-  function festBtn(action,id,label,icon,kind="ghost"){ return `<button class="btn btn-${kind} btn-sm" data-fest-action="${action}" data-id="${escW(id)}"><i class="fa-solid ${icon}"></i> ${label}</button>`; }
+  function festBtn(action,id,label,icon,kind="ghost"){
+    const needed = action === "pay" ? ["payments","create"] : ["work", action === "detail" ? "view" : (["posts","postsall"].includes(action) ? "create" : "edit")];
+    if (!canAction(needed[0],needed[1])) return "";
+    return `<button class="btn btn-${kind} btn-sm" data-fest-action="${action}" data-id="${escW(id)}"><i class="fa-solid ${icon}"></i> ${label}</button>`;
+  }
 
   function festCard(o){
     const idx=FEST_STAGES.indexOf(o.stage), pre=idx>=0 && idx<=3, lost=o.stage==="Lost";
-    const hasMoney=o.amount!==undefined, canPay=can("payments");
+    const hasMoney=o.amount!==undefined, canPay=canAction("payments","create");
     const sent=Number(o.postsSent)||0, total=Number(o.postsTotal)||64, remaining=total-sent;
     let main="";
     if(lost) main=festBtn("reopen",o.id,"Pacho Kholo","fa-rotate-left");
@@ -4505,7 +4524,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     }
     const idx=FEST_STAGES.indexOf(o.stage);
     const steps=FEST_STAGES.map((s,i)=>`<div class="fest-step ${i<idx?"done":i===idx?"now":""}"><i class="fa-solid ${i<idx?"fa-check":FEST_META[s].icon}"></i><b>${s}</b><small>${escW((o.stageDates||{})[s]||"")}</small></div>`).join("");
-    const pays=(o.paymentHistory||[]).map(h=>`<div class="fest-row"><span>${escW(h.date)}</span><b>${smFmt(h.amount)}</b><span>${escW(h.method||"")}</span><span>${escW(h.addedBy||"")}</span>${can("payments")&&!(o.postsSent>0)?`<button class="btn btn-ghost btn-sm" data-fest-rmpay data-id="${escW(o.id)}" data-entry="${escW(h.id)}"><i class="fa-solid fa-trash"></i></button>`:""}</div>`).join("")||'<div class="fest-empty">Haju payment nathi aavyu.</div>';
+    const pays=(o.paymentHistory||[]).map(h=>`<div class="fest-row"><span>${escW(h.date)}</span><b>${smFmt(h.amount)}</b><span>${escW(h.method||"")}</span><span>${escW(h.addedBy||"")}</span>${canAction("payments","delete")&&!(o.postsSent>0)?`<button class="btn btn-ghost btn-sm" data-fest-rmpay data-id="${escW(o.id)}" data-entry="${escW(h.id)}"><i class="fa-solid fa-trash"></i></button>`:""}</div>`).join("")||'<div class="fest-empty">Haju payment nathi aavyu.</div>';
     const act=(o.activity||[]).slice().reverse().slice(0,15).map(a=>`<div class="fest-row"><span>${escW(String(a.at||"").slice(0,10))}</span><span class="grow">${escW(a.text)}</span><span>${escW(a.by||"")}</span></div>`).join("")||'<div class="fest-empty">—</div>';
     ov.innerHTML=`<div class="modal modal-lg"><div class="modal-head"><h2>${escW(o.businessName||o.clientName)} <small class="fest-chip">${escW(o.stage)}</small></h2><button class="icon-btn" data-fest-close><i class="fa-solid fa-xmark"></i></button></div>
       <div class="modal-body fest-detail"><div class="fest-steps">${steps}</div>
@@ -4526,13 +4545,14 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
 
   function workField(label,id,type="text",value="",full=false,extra=""){ return `<div class="${full?'full':''}"><label>${escW(label)}</label>${type==="textarea"?`<textarea id="${id}" ${extra}>${escW(value)}</textarea>`:`<input id="${id}" type="${type}" value="${escW(value)}" ${extra}>`}</div>`; }
   function openWorkModal(type="production",item=null){
+    if (item ? !canAction("work","edit") : !canAction("work","create")) { showToast("Aa action mate permission nathi.","error"); return; }
     state.workEditing=item?{type,item}:null; $("#workEditId").value=item?.id||""; $("#workEditType").value=type; $("#workModalTitle").textContent=(item?"Edit ":"Add ")+WORK_TAB_LABELS[type];
     let f="";
     if(type==="production") f=`<div class="work-form-grid">${workField("Client Name","wfClient", "text",item?.clientName||"")}${workField("Client Mobile","wfMobile","text",item?.clientMobile||"")}${workField("Content Title *","wfTitle","text",item?.contentTitle||"",true,"required")}${workField("Type","wfType","text",item?.type||"Reel")}${workField("Shoot Category","wfShootCat","text",item?.shootCategory||"Other")}${workField("Platform","wfPlatform","text",item?.platform||"Instagram")}${workField("Shoot Planned Date","wfShootDate","date",item?.shootPlannedDate||"")}${workField("Shoot By","wfShootBy","text",item?.shootBy||"Dasev")}${workField("Editor","wfEditor","text",item?.editor||"")}${workField("Due Date","wfDue","date",item?.dueDate||"")}${workField("Priority","wfPriority","text",item?.priority||"Medium")}${workField("Aspect Ratio","wfRatio","text",item?.aspectRatio||"9:16")}${workField("Notes","wfNotes","textarea",item?.notes||"",true)}</div>`;
     else if(type==="shoots") f=`<div class="work-form-grid">${workField("Client Name","wfClient","text",item?.clientName||"")}${workField("Client Mobile","wfMobile","text",item?.clientMobile||"")}${workField("Shoot Title *","wfTitle","text",item?.title||"",true,"required")}${workField("Shoot Type","wfType","text",item?.shootType||"Reels Batch")}${workField("Shoot Date","wfDate","date",item?.shootDate||"")}${workField("Call Time","wfCall","text",item?.callTime||"")}${workField("Wrap Time","wfWrap","text",item?.wrapTime||"")}${workField("Location","wfLocation","text",item?.location||"",true)}${workField("Reels Count","wfCount","number",item?.plannedDeliverables?.reelsCount||0)}${workField("Shot List / Notes","wfNotes","textarea",item?.plannedDeliverables?.shotListNotes||item?.notes||"",true)}</div>`;
     else if(type==="social") f=`<div class="work-form-grid">${workField("Client Name","wfClient","text",item?.clientName||"")}${workField("Title *","wfTitle","text",item?.title||"",true,"required")}${workField("Platform","wfPlatform","text",item?.platform||"Instagram")}${workField("Content Type","wfType","text",item?.contentType||"Post")}${workField("Scheduled Date","wfDate","date",item?.scheduledDate||"")}${workField("Scheduled Time","wfTime","time",item?.scheduledTime||"")}${workField("Status","wfStatus","text",item?.status||"Draft")}${workField("Media URL","wfMedia","url",item?.mediaAssetUrl||"")}${workField("Caption","wfCaption","textarea",item?.caption||"",true)}${workField("Hashtags","wfHash","text",item?.hashtags||"",true)}</div>`;
     else if(type==="designs") f=`<div class="work-form-grid">${workField("Client Name","wfClient","text",item?.clientName||"")}${workField("Design Title *","wfTitle","text",item?.title||"",true,"required")}${workField("Category","wfType","text",item?.category||"Post")}${workField("Aspect Ratio","wfRatio","text",item?.aspectRatio||"4:5")}${workField("Designer","wfDesigner","text",item?.designer||"Unassigned")}${workField("Stage","wfStatus","text",item?.stage||"Brief")}${workField("Priority","wfPriority","text",item?.priority||"Medium")}${workField("Canva/Figma URL","wfMedia","url",item?.driveLinks?.figmaCanva||"")}${workField("Notes","wfNotes","textarea",item?.notes||"",true)}</div>`;
-    else f=`<div class="work-form-grid">${!item&&can("leads")?'<div class="full"><label>Lead mathi lo (optional)</label><select id="wfLead"><option value="">Loading…</option></select></div>':""}${workField("Business Name","wfBusiness","text",item?.businessName||"")}${workField("Client Name","wfClient","text",item?.clientName||"")}${workField("Mobile","wfMobile","text",item?.clientMobile||"")}${workField("Instagram","wfInsta","text",item?.instagram||"")}${workField("Plan","wfPlan","text",item?.plan||"₹299")}${can("payments")?workField("Amount (₹)","wfAmount","number",item?item.amount:299):""}${workField("Drive Link (posts)","wfMedia","url",item?.driveLink||"",true)}${workField("Notes","wfNotes","textarea",item?.notes||"",true)}</div>`;
+    else f=`<div class="work-form-grid">${!item&&can("leads")?'<div class="full"><label>Lead mathi lo (optional)</label><select id="wfLead"><option value="">Loading…</option></select></div>':""}${workField("Business Name","wfBusiness","text",item?.businessName||"")}${workField("Client Name","wfClient","text",item?.clientName||"")}${workField("Mobile","wfMobile","text",item?.clientMobile||"")}${workField("Instagram","wfInsta","text",item?.instagram||"")}${workField("Plan","wfPlan","text",item?.plan||"₹299")}${canAction("payments",item?"edit":"create")?workField("Amount (₹)","wfAmount","number",item?item.amount:299):""}${workField("Drive Link (posts)","wfMedia","url",item?.driveLink||"",true)}${workField("Notes","wfNotes","textarea",item?.notes||"",true)}</div>`;
     $("#workFormFields").innerHTML=f; $("#workModalOverlay").hidden=false; if(type==="festival") festLoadLeadOptions();
   }
   function closeWorkModal(){ $("#workModalOverlay").hidden=true; state.workEditing=null; }
@@ -4640,7 +4660,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     }
     MP.current = null;
     detail.hidden = true; listPage.hidden = false;
-    $("#mpAddBtn").style.display = canFull("payments") ? "" : "none";
+    $("#mpAddBtn").style.display = canAction("payments","create") ? "" : "none";
     renderMpChips();
     renderMpList();
   }
@@ -4680,7 +4700,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     if (can("payments")) tabs.push(["finance", "Finance"]);
     if (can("activity")) tabs.push(["activity", "Activity"]);
     if (!tabs.some((t) => t[0] === MP.tab)) MP.tab = "overview";
-    const editable = canFull("payments");
+    const editable = canAction("payments","edit");
     $("#mpDetailPage").innerHTML = `
       <a href="#management" class="pk-back"><i class="fa-solid fa-arrow-left"></i> Management Packages</a>
       <div class="view-header pk-detail-head">
@@ -4722,7 +4742,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     if (can("payments")) info.push(["Amount", escapeHtml(pkAmountLabel(p))]);
     info.push(["Status", `<span class="pk-status ${pkStatusClass(p.status)}">${escapeHtml(p.status)}</span>`],
       ["Account Manager", escapeHtml(p.accountManager)], ["Notes", escapeHtml(p.notes)]);
-    const quick = canFull("calendar") && p.status !== "Cancelled";
+    const quick = canAction("calendar","edit") && p.status !== "Cancelled";
     return `<div class="pk-grid">
       <div class="card pk-card"><h3>Package Information</h3>${pkDl(info)}</div>
       <div class="card pk-card"><h3>This Month · ${escapeHtml(mpMonthLabel(mpMonthKey()))}</h3>
@@ -4735,7 +4755,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   function mpPlatformsHtml(p) {
-    const editable = canFull("payments");
+    const editable = canAction("payments","edit");
     const rows = (p.platforms || []).map((x) => `<tr>
       <td><b>${mpIcon(x.name)} ${escapeHtml(x.name)}</b></td>
       <td>${x.handle ? escapeHtml(x.handle) : "—"}</td>
@@ -4762,7 +4782,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     if (!monthsMap.has(nowKey)) monthsMap.set(nowKey, { month: nowKey, posts: 0, reels: 0, stories: 0, total: 0 });
     const months = [...monthsMap.values()].sort((a, b) => b.month.localeCompare(a.month));
     if (!months.some((m) => m.month === MP.month)) MP.month = nowKey;
-    const editable = canFull("calendar");
+    const editable = canAction("calendar","edit");
     const cell = (v, t) => `${v}${t ? ` <span class="pk-sub">/ ${t}</span>` : ""}`;
     const hit = (m) => (tg.posts || tg.reels || tg.stories)
       ? ((!tg.posts || m.posts >= tg.posts) && (!tg.reels || m.reels >= tg.reels) && (!tg.stories || m.stories >= tg.stories)
@@ -4771,7 +4791,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     return `<div class="card table-card">
         <div class="pk-tab-head"><div><h3>Month by month</h3><div class="pk-summary">
           <span>Target / month: <b>${tg.posts || 0}</b> posts · <b>${tg.reels || 0}</b> reels · <b>${tg.stories || 0}</b> stories</span></div></div>
-          ${canFull("payments") ? `<button class="btn btn-outline btn-sm" data-mp-act="targets"><i class="fa-solid fa-bullseye"></i> Set Targets</button>` : ""}</div>
+          ${canAction("payments","edit") ? `<button class="btn btn-outline btn-sm" data-mp-act="targets"><i class="fa-solid fa-bullseye"></i> Set Targets</button>` : ""}</div>
         <div class="table-scroll"><table class="data-table mp-months"><thead><tr><th>Month</th><th>Posts</th><th>Reels</th><th>Stories</th><th>Total</th><th>Target</th></tr></thead><tbody>
         ${months.map((m) => `<tr class="mp-month-row ${m.month === MP.month ? "active" : ""}" data-mp-month="${m.month}">
           <td><b>${escapeHtml(mpMonthLabel(m.month))}</b></td><td>${cell(m.posts, tg.posts)}</td><td>${cell(m.reels, tg.reels)}</td><td>${cell(m.stories, tg.stories)}</td>
@@ -4793,7 +4813,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   function mpAdsHtml(p) {
     const ads = (p.ads || []).slice().sort((a, b) => (b.startDate || b.createdAt || "").localeCompare(a.startDate || a.createdAt || ""));
     const money = can("payments");
-    const editable = canFull("calendar");
+    const editable = canAction("calendar","edit");
     const sm = (p.progress && p.progress.ads) || { total: 0, running: 0, budget: 0, spent: 0, leads: 0 };
     const stCls = (s) => ({ Running: "pk-st-active", Scheduled: "pk-st-upcoming", Paused: "pk-st-on-hold", Completed: "pk-st-completed" }[s] || "");
     const num = (n) => Number(n || 0).toLocaleString("en-IN");
@@ -4870,7 +4890,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     const pendingMonths = monthly.reduce((n, m) => n + m.pending, 0);
     const cur = monthly[0];
     const hist = (p.paymentHistory || []).slice().sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-    const editable = canFull("payments");
+    const editable = canAction("payments","edit");
     const st = (s) => `<span class="pk-work ${s === "Paid" ? "pk-st-completed" : s === "Partial" ? "pk-st-in-progress" : "pk-st-pending"}">${s}</span>`;
     return `<div class="pk-fin">
         <div class="card pk-fin-card"><span>Fee</span><b>${escapeHtml(pkAmountLabel(p))}</b></div>
@@ -4976,7 +4996,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         linkedTo: $("#mpaLinked").value.trim(), startDate: $("#mpaStart").value, endDate: $("#mpaEnd").value,
         reach: Number($("#mpaReach").value) || 0, clicks: Number($("#mpaClicks").value) || 0, leads: Number($("#mpaLeads").value) || 0,
         status: $("#mpaStatus").value, note: $("#mpaNote").value.trim() };
-      if (can("payments")) { body.budget = Number($("#mpaBudget").value) || 0; body.spent = Number($("#mpaSpent").value) || 0; }
+      if (canAction("payments",MP.editingAdId?"edit":"create")) { body.budget = Number($("#mpaBudget").value) || 0; body.spent = Number($("#mpaSpent").value) || 0; }
       try {
         const p = MP.current;
         const updated = MP.editingAdId ? await Api.updatePackageAd(p.id, MP.editingAdId, body) : await Api.addPackageAd(p.id, body);
@@ -5426,7 +5446,8 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   async function renderBackupList() {
     if (!can("backup")) return;
     const btn = $("#backupNowBtn");
-    if (!btn.dataset.bound) {
+    if (btn) btn.style.display = canAction("backup","create") ? "" : "none";
+    if (btn && !btn.dataset.bound && canAction("backup","create")) {
       btn.dataset.bound = "1";
       btn.addEventListener("click", async () => {
         try {
@@ -5506,7 +5527,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   function taskStatusSelect(t) {
-    const canChange = String(t.assignedTo) === String(state.me.id) || String(t.createdBy) === String(state.me.id) || ["owner","manager"].includes(state.me.role);
+    const canChange = canAction("tasks","edit") && (String(t.assignedTo) === String(state.me.id) || String(t.createdBy) === String(state.me.id) || canAction("tasks","manage"));
     return `<select class="task-status-select" data-task-status="${escapeHtml(t.id)}" aria-label="Change status" ${canChange ? "" : "disabled"}>${TASK_STATUS.map(s => `<option value="${s}" ${t.status===s?"selected":""}>${s}</option>`).join("")}</select>`;
   }
 
@@ -5688,8 +5709,28 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     try { await taskLoadAssignees(); } catch (_) { return; }
     $("#taskAssignee").value = task ? task.assignedTo : String(state.me.id);
 
-    const canEdit = !task || String(task.createdBy) === String(state.me.id) || ["owner","manager"].includes(state.me.role);
-    const canChangeStatus = !task || String(task.assignedTo) === String(state.me.id) || String(task.createdBy) === String(state.me.id) || ["owner","manager"].includes(state.me.role);
+    const isMineOrAssigned = !task || String(task.assignedTo) === String(state.me.id) || String(task.createdBy) === String(state.me.id) || canAction("tasks","manage");
+    const canEdit = !task ? canAction("tasks","create") : isMineOrAssigned && canAction("tasks","edit");
+    const canChangeStatus = !task || (isMineOrAssigned && canAction("tasks","edit"));
+    const canDelete = !!task && isMineOrAssigned && canAction("tasks","delete");
+    const clientPicker = $("#taskClient");
+    if (clientPicker) {
+      if (can("clients")) {
+        const taskClients = await Api.getClients("all").catch(() => []);
+        clientPicker.innerHTML = `<option value="">General task (no client)</option>` + taskClients.map(c => {
+          const key = String(c.clientKey || c.clientId || c.mobile || "");
+          const label = c.businessName || c.clientName || c.mobile || key;
+          return key ? `<option value="${escapeHtml(key)}">${escapeHtml(label)}</option>` : "";
+        }).join("");
+        clientPicker.closest("label")?.removeAttribute("hidden");
+      } else {
+        clientPicker.innerHTML = `<option value="">General task (no client)</option>`;
+        clientPicker.closest("label")?.setAttribute("hidden", "");
+      }
+      clientPicker.value = task ? (task.clientKey || "") : "";
+      clientPicker.disabled = !canEdit || !can("clients");
+    }
+    $("#taskDeleteBtn").hidden = !canDelete;
     [$("#taskTitle"), $("#taskAssignee"), $("#taskPriority"), $("#taskDue"), $("#taskNotes")].forEach(el => el.disabled = !canEdit);
     $("#taskStatus").disabled = !canChangeStatus;
     $("#taskForm button[type=submit]").textContent = (canEdit || canChangeStatus) ? "Save" : "Close";
@@ -5721,11 +5762,14 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       priority: $("#taskPriority").value, dueDate: $("#taskDue").value,
       notes: $("#taskNotes").value.trim(), status: $("#taskStatus").value
     };
+    if (can("clients") && $("#taskClient")) payload.clientKey = $("#taskClient").value;
     if (TASKS.editingId) {
       const existing = TASKS.list.find(t => t.id === TASKS.editingId);
-      const canEditDetails = existing && (String(existing.createdBy) === String(state.me.id) || ["owner","manager"].includes(state.me.role));
+      const canEditDetails = existing && canAction("tasks","edit") && (String(existing.assignedTo) === String(state.me.id) || String(existing.createdBy) === String(state.me.id) || canAction("tasks","manage"));
+      const canChangeStatus = !!existing && canAction("tasks","edit") && (String(existing.assignedTo) === String(state.me.id) || String(existing.createdBy) === String(state.me.id) || canAction("tasks","manage"));
+      if (!canEditDetails && !canChangeStatus) { taskCloseModal(); return; }
       if (!canEditDetails) payload = { status: $("#taskStatus").value };
-    }
+    } else if (!canAction("tasks","create")) { taskCloseModal(); return; }
     try {
       if (TASKS.editingId) {
         const updated = await api(`/api/tasks/${TASKS.editingId}`, { method: "PUT", body: JSON.stringify(payload) });
@@ -5798,14 +5842,42 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   /* ---- Roles: what this logged-in user may see ---- */
   const ROLE_LABEL = { owner: "Owner", manager: "Manager", sales: "Sales", finance: "Finance", editor: "Editor", designer: "Designer", shooter: "Shooter", sm: "Social media", viewer: "Viewer" };
   const TEAM_ROLES = ["manager", "sales", "finance", "editor", "designer", "shooter", "sm", "viewer"];
-  const VIEW_MODULE = { dashboard: "dashboard", calendar: "calendar", clients: "clients", leads: "leads", payments: "payments", expenses: "expenses", reports: "reports", categories: "payments", export: "reports", backup: "backup", settings: "settings", packages: "clients", management: "clients", work: "work", "content-production": "work", whatsapp: "payments" };
-  const can = (m) => !!(state.me && state.me.access && state.me.access[m]);
+  const VIEW_MODULE = { tasks: "tasks", dashboard: "dashboard", calendar: "calendar", clients: "clients", leads: "leads", payments: "payments", expenses: "expenses", reports: "reports", categories: "payments", export: "reports", backup: "backup", settings: "settings", packages: "clients", management: "clients", work: "work", "content-production": "work", whatsapp: "payments" };
+  const can = (m) => {
+    if (!state.me) return false;
+    if (state.me.roleId) return state.me.permissions?.[m]?.view === true || state.me.permissions?.[m]?.manage === true;
+    const p=state.me.permissions && state.me.permissions[m];
+    if (p && typeof p === "object") return p.view === true || p.manage === true;
+    const legacy=state.me.access && state.me.access[m];
+    return legacy === "full" || legacy === "view";
+  };
+  const canAction = (m, a) => {
+    if (!state.me) return false;
+    if (state.me.roleId) return state.me.permissions?.[m]?.[a] === true || (a === "view" && state.me.permissions?.[m]?.manage === true);
+    const p=state.me.permissions && state.me.permissions[m];
+    if (p && typeof p === "object") return p[a] === true || (a === "view" && p.manage === true);
+    const legacy=state.me.access && state.me.access[m];
+    return legacy === "full" || (a === "view" && legacy === "view");
+  };
   const viewAllowed = (v) => !VIEW_MODULE[v] || can(VIEW_MODULE[v]);
-  const firstAllowedView = () => ["dashboard", "calendar", "clients", "leads", "payments", "expenses", "reports"].find(viewAllowed) || "calendar";
+  const firstAllowedView = () => ["dashboard", "tasks", "calendar", "clients", "leads", "payments", "expenses", "reports", "content-production", "work", "packages", "management", "settings"].find(viewAllowed) || "no-access";
 
   function applyRoleToUI() {
     const me = state.me;
     document.body.classList.toggle("no-money", !can("payments"));
+    const gate = (selector, module, action, hide=true) => $$(selector).forEach(el => { const allowed=canAction(module,action); el.disabled=!allowed; if(hide) el.style.display=allowed?"":"none"; });
+    gate("#taskAddBtn", "tasks", "create");
+    gate("#addPaymentBtn", "payments", "create");
+    gate("#calAddBtn", "calendar", "create");
+    gate("#addLeadBtn", "leads", "create");
+    gate("#addExpenseBtn", "expenses", "create");
+    gate("#clientsAddBtn", "payments", "create");
+    gate("#pkAddBtn, #addOneTimeJobBtn, #addPackageBtn", "payments", "create");
+    gate("#workAddBtn, #cpAddBtn, #cpEmptyAdd, #mpAddBtn", "work", "create");
+    gate("#waSaveTpl", "payments", "edit");
+    gate("#exportCsvBtn", "payments", "view");
+    gate("#exportExpensesCsvBtn", "expenses", "view");
+    gate("#restoreBtn", "backup", "manage");
     $$(".nav-item[data-view]").forEach((n) => { n.style.display = viewAllowed(n.dataset.view) ? "" : "none"; });
     $$(".nav-item[data-goto]").forEach((n) => { n.style.display = can("clients") ? "" : "none"; });
     $$(".nav-parent[data-toggle]").forEach((n) => {
@@ -5858,7 +5930,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     populateCategorySelects();
 
     if (can("dashboard")) await loadDashboard();
-    taskLoad().catch(() => {});
+    if (can("tasks")) taskLoad().catch(() => {});
     let { view, arg } = parseHash();
     if (!document.getElementById("view-" + view) || !viewAllowed(view)) { view = firstAllowedView(); arg = ""; }
     setActiveView(view, arg);
@@ -5866,7 +5938,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
 
   /* ---- Team management (Owner only, inside Settings) ---- */
   async function renderTeamCard() {
-    if (!can("team")) return;
+    if (!state.me || state.me.role !== "owner") return;
     let card = $("#teamCard");
     if (!card) {
       card = document.createElement("div");
@@ -5883,9 +5955,9 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       const locked = u.role === "owner" || u.id === state.me.id;
       return `<tr data-uid="${u.id}">
         <td><b>${escapeHtml(u.name)}</b><br><small style="color:var(--text-muted)">${escapeHtml(u.email)}</small></td>
-        <td>${locked ? escapeHtml(ROLE_LABEL[u.role] || u.role) : `<select class="team-role">${opts(u.role)}</select>`}</td>
+        <td>${escapeHtml(u.assigned_role_name || ROLE_LABEL[u.role] || u.role)}<br><small style="color:var(--text-muted)">${u.role_id ? "Assigned permission template / custom role" : "Legacy role permissions"}</small></td>
         <td>${u.active ? "Active" : "<span style='color:var(--danger)'>Disabled</span>"}${u.must_change_password ? "<br><small>Navo password baki</small>" : ""}</td>
-        <td>${locked ? "" : `<button class="btn btn-ghost btn-sm team-toggle">${u.active ? "Disable" : "Enable"}</button> <button class="btn btn-ghost btn-sm team-reset">Reset password</button>`}</td>
+        <td>${locked ? "" : `<button class="btn btn-ghost btn-sm team-access">Access setup</button> <button class="btn btn-ghost btn-sm team-toggle">${u.active ? "Disable" : "Enable"}</button> <button class="btn btn-ghost btn-sm team-reset">Reset password</button>`}</td>
       </tr>`;
     }).join("");
     card.innerHTML = `
@@ -5893,12 +5965,114 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       <p style="margin:0 0 12px;color:var(--text-muted)">Darek member nu potanu login. Role pramane access male che. <a href="/activity" target="_blank">Activity log jovo</a></p>
       <div id="teamNotice"></div>
       <table class="data-table" style="width:100%;margin-bottom:16px"><thead><tr><th>Member</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <section id="aosRoleManager" style="margin:18px 0;padding:16px;border:1px solid var(--border);border-radius:12px">
+        <h3 style="margin:0 0 8px">Custom Roles & Permissions</h3>
+        <p style="color:var(--text-muted);margin:0 0 12px">Role banao ane darek module mate View, Create, Edit, Delete, Manage access set karo. Manage module overview/oversight khole che; te potane Create, Edit ke Delete grant kartu nathi.</p>
+        <div id="aosRoleList" style="display:grid;gap:8px;margin-bottom:14px"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+          <input id="aosRoleName" placeholder="New role name" style="flex:1;min-width:180px" />
+          <button class="btn btn-primary" id="aosRoleCreate">Create custom role</button>
+        </div>
+        <div id="aosRoleEditor"></div>
+      </section>
+      <section id="aosMemberAccess" style="margin:18px 0;padding:16px;border:1px solid var(--border);border-radius:12px">
+        <h3 style="margin:0 0 8px">Member Access Assignment</h3>
+        <p style="color:var(--text-muted);margin:0 0 12px">Member ne role aapo ane all clients ke selected clients sudhi access limit karo.</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">
+          <label>Team member<select id="aosAccessMember" style="display:block;width:100%"><option value="">Select member</option>${users.filter(u=>u.role!=="owner").map(u=>`<option value="${u.id}">${escapeHtml(u.name)} · ${escapeHtml(u.email)}</option>`).join("")}</select></label>
+          <label>Role template / custom role<select id="aosAccessRole" style="display:block;width:100%"><option value="">Use legacy role permissions</option></select></label>
+          <label>Client scope<select id="aosClientScopeMode" style="display:block;width:100%"><option value="all">All clients</option><option value="selected">Selected clients only</option></select></label>
+        </div>
+        <div id="aosClientScopeList" style="display:none;max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:10px;margin-top:12px"></div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:12px"><button class="btn btn-primary" id="aosSaveMemberAccess" disabled>Save member access</button><small id="aosMemberAccessHint" style="color:var(--text-muted)">Select a member to configure access.</small></div>
+      </section>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
         <input id="tmName" placeholder="Naam" style="flex:1;min-width:140px" />
         <input id="tmEmail" type="email" placeholder="Email" style="flex:1;min-width:180px" />
         <select id="tmRole">${opts("sales")}</select>
         <button class="btn btn-primary" id="tmAdd"><i class="fa-solid fa-plus"></i> Add member</button>
       </div>`;
+    let roleRows = [];
+    let editingRole = null;
+    const modules = ["dashboard","tasks","calendar","clients","leads","payments","expenses","reports","backup","settings","team","activity","work"];
+    const actions = ["view","create","edit","delete","manage"];
+    const renderRoleEditor = (role) => {
+      editingRole = role;
+      const host = $("#aosRoleEditor");
+      if (!role) { host.innerHTML = ""; return; }
+      const perms = role.permissions || {};
+      host.innerHTML = `<h4 style="margin:8px 0">${escapeHtml(role.name)} · Permission Matrix</h4><div class="table-scroll"><table class="data-table"><thead><tr><th>Module</th>${actions.map(a=>`<th>${a}</th>`).join("")}</tr></thead><tbody>${modules.map(m=>`<tr><td><b>${m}</b></td>${actions.map(a=>`<td><input type="checkbox" data-perm-module="${m}" data-perm-action="${a}" ${perms[m]?.[a]===true?'checked':''} ${role.is_system?'disabled':''}></td>`).join("")}</tr>`).join("")}</tbody></table></div><div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-primary" id="aosRoleSave" ${role.is_system?'disabled':''}>Save permissions</button>${role.is_system?'':`<button class="btn btn-ghost" id="aosRoleDelete">Delete role</button>`}</div>`;
+    };
+    const loadRoleManager = async () => {
+      try {
+        roleRows = await Api.getRoles();
+        $("#aosRoleList").innerHTML = roleRows.map(r=>`<button type="button" class="btn btn-ghost btn-sm aos-role-pick" data-role-id="${r.id}" style="text-align:left">${escapeHtml(r.name)} ${r.is_system?'· System template':'· Custom'}</button>`).join("");
+        if (editingRole) renderRoleEditor(roleRows.find(r=>String(r.id)===String(editingRole.id)) || null);
+      } catch(e) { $("#aosRoleList").innerHTML = `<p>${escapeHtml(e.message)}</p>`; }
+    };
+    await loadRoleManager();
+    $("#aosRoleList").onclick = (e) => { const b=e.target.closest("[data-role-id]"); if(b) renderRoleEditor(roleRows.find(r=>String(r.id)===b.dataset.roleId)); };
+    $("#aosRoleCreate").onclick = async () => {
+      const name=$("#aosRoleName").value.trim(); if(!name) return showToast("Role name lakho","error");
+      const permissions={}; modules.forEach(m=>permissions[m]={view:false,create:false,edit:false,delete:false,manage:false});
+      try { const r=await Api.createRole({name,permissions}); $("#aosRoleName").value=""; await loadRoleManager(); renderRoleEditor(r); showToast("Custom role created","success"); }
+      catch(e){showToast(e.message,"error");}
+    };
+    $("#aosRoleEditor").onclick = async (e) => {
+      if(e.target.id==="aosRoleSave" && editingRole){
+        const permissions={}; modules.forEach(m=>{permissions[m]={}; actions.forEach(a=>{const el=$(`#aosRoleEditor [data-perm-module="${m}"][data-perm-action="${a}"]`); permissions[m][a]=!!el?.checked;});});
+        try { await Api.updateRole(editingRole.id,{name:editingRole.name,permissions}); await loadRoleManager(); showToast("Permissions saved","success"); }
+        catch(err){showToast(err.message,"error");}
+      }
+      if(e.target.id==="aosRoleDelete" && editingRole){
+        if(!confirm(`Delete role ${editingRole.name}?`)) return;
+        try { await Api.deleteRole(editingRole.id); editingRole=null; renderRoleEditor(null); await loadRoleManager(); showToast("Role deleted","success"); }
+        catch(err){showToast(err.message,"error");}
+      }
+    };
+    // Owner-only member role + client-scope assignment.
+    let accessClients = [];
+    try { accessClients = await Api.getClients("all"); } catch (_) { accessClients = []; }
+    const accessRoleSel = $("#aosAccessRole");
+    if (accessRoleSel) {
+      const rows = await Api.getRoles().catch(()=>[]);
+      accessRoleSel.innerHTML = `<option value="">Use legacy role permissions</option>` + rows.filter(r=>r.slug!=="owner").map(r=>`<option value="${r.id}">${escapeHtml(r.name)}${r.is_system?" · Template":" · Custom"}</option>`).join("");
+    }
+    const drawScopeClients = (selected=[]) => {
+      const host=$("#aosClientScopeList"); if(!host) return;
+      const optionRows=accessClients.map(c=>{
+        const key=String(c.clientKey||c.clientId||c.mobile||c.clientName||"");
+        if(!key) return "";
+        const label=c.businessName||c.clientName||c.mobile||key;
+        return `<label data-client-search="${escapeHtml((label+" "+(c.mobile||"")).toLowerCase())}" style="display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid var(--border)"><input type="checkbox" data-scope-client="${escapeHtml(key)}" ${selected.includes(key)?"checked":""}><span>${escapeHtml(label)} <small style="color:var(--text-muted)">${escapeHtml(c.mobile||"")}</small></span></label>`;
+      }).join("");
+      host.innerHTML=optionRows?`<input id="aosClientScopeSearch" type="search" placeholder="Search client..." style="width:100%;margin-bottom:8px"><div id="aosClientScopeOptions">${optionRows}</div>`:`<p style="color:var(--text-muted)">No clients found. Add client records first.</p>`;
+      const search=$("#aosClientScopeSearch"); if(search) search.oninput=()=>{const q=search.value.trim().toLowerCase();host.querySelectorAll("[data-client-search]").forEach(el=>el.style.display=el.dataset.clientSearch.includes(q)?"":"none");};
+    };
+    const scopeModeSel=$("#aosClientScopeMode");
+    scopeModeSel.onchange=()=>{const host=$("#aosClientScopeList");host.style.display=scopeModeSel.value==="selected"?"block":"none";};
+    $("#aosAccessMember").onchange=async()=>{
+      const id=$("#aosAccessMember").value; const btn=$("#aosSaveMemberAccess");
+      btn.disabled=!id; if(!id){$("#aosMemberAccessHint").textContent="Select a member to configure access.";return;}
+      try{
+        const a=await Api.getUserAccess(id);
+        $("#aosAccessRole").value=a.user.role_id?String(a.user.role_id):"";
+        scopeModeSel.value=a.clientScope||"all"; scopeModeSel.onchange(); drawScopeClients(a.clientKeys||[]);
+        $("#aosMemberAccessHint").textContent=`Current scope: ${a.clientScope==="selected"?(a.clientKeys.length+" selected client keys"):"All clients"}. Changes require member to log in again.`;
+      }catch(err){showToast(err.message,"error");}
+    };
+    $("#aosSaveMemberAccess").onclick=async()=>{
+      const id=$("#aosAccessMember").value; if(!id)return;
+      const mode=scopeModeSel.value;
+      const clientKeys=mode==="selected"?[...$("#aosClientScopeList").querySelectorAll("[data-scope-client]:checked")].map(x=>x.dataset.scopeClient):[];
+      const roleId=$("#aosAccessRole").value?Number($("#aosAccessRole").value):null;
+      try{await Api.updateUserAccess(id,{roleId,clientScopeMode:mode,clientKeys});showToast("Member access saved. Member must log in again.","success");await renderTeamCard();}
+      catch(err){showToast(err.message,"error");}
+    };
+    card.querySelectorAll(".team-access").forEach(btn=>btn.addEventListener("click",()=>{
+      const id=btn.closest("tr")?.dataset.uid; $("#aosAccessMember").value=id||""; $("#aosAccessMember").dispatchEvent(new Event("change")); $("#aosMemberAccess").scrollIntoView({behavior:"smooth",block:"center"});
+    }));
+
     const notice = (title, pw) => {
       $("#teamNotice").innerHTML = `<div style="background:var(--warning-bg);border-radius:10px;padding:12px 14px;margin-bottom:12px">
         <b>${escapeHtml(title)}</b><br>Temporary password: <code style="font-size:15px;user-select:all">${escapeHtml(pw)}</code><br>
