@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
 <!-- Styles -->
-<link rel="stylesheet" href="style.css?v=15" />
+<link rel="stylesheet" href="style.css?v=26" />
 </head>
 <body>
 
@@ -49,6 +49,11 @@
     <div class="nav-group-label">Work</div>
     <button type="button" class="nav-item nav-parent open" data-toggle="navWork"><i class="fa-regular fa-building"></i><span>Work</span><i class="fa-solid fa-chevron-down nav-caret"></i></button>
     <div class="nav-sub open" id="navWork">
+      <a href="#work/dashboard" class="nav-item" data-view="work"><i class="fa-solid fa-layer-group"></i><span>Work Dashboard</span></a>
+      <a href="#work/all" class="nav-item" data-view="work"><i class="fa-solid fa-briefcase"></i><span>All Work</span></a>
+      <a href="#work/single" class="nav-item" data-view="work"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Single Work</span></a>
+      <a href="#work/package" class="nav-item" data-view="work"><i class="fa-solid fa-boxes-stacked"></i><span>Package Deliverables</span></a>
+      <a href="#work/internal" class="nav-item" data-view="work"><i class="fa-solid fa-building-user"></i><span>Internal Work</span></a>
       <a href="#content-production" class="nav-item" data-view="content-production"><i class="fa-solid fa-film"></i><span>Content Production</span></a>
       <div class="nav-sub-label"><i class="fa-solid fa-cube"></i> Packages</div>
       <a href="#packages" class="nav-item nav-deep" data-view="packages"><i class="fa-solid fa-pen-ruler"></i><span>Design &amp; Reel</span></a>
@@ -129,38 +134,96 @@
 
     <!-- ======================= CALENDAR ======================= -->
     <section class="view" id="view-calendar">
-      <div class="view-header">
+      <div class="view-header gcal-view-header">
         <div>
           <h1>Agency Calendar</h1>
-          <p class="view-subtitle">Payments, follow-ups, jobs, packages ane tamara potana events, ek j jagya e.</p>
+          <p class="view-subtitle">Payments, follow-ups, jobs, packages, and shoots in one clean schedule.</p>
         </div>
-        <button class="btn btn-primary" id="calAddBtn"><i class="fa-solid fa-plus"></i> Add Event</button>
+        <button type="button" class="btn btn-primary gcal-create-btn" id="calAddBtn"><i class="fa-solid fa-plus"></i> <span>Create Event</span></button>
       </div>
-      <div class="cal-toolbar">
-        <div class="cal-nav">
-          <button class="btn btn-ghost btn-sm" id="calTodayBtn">Today</button>
-          <button class="icon-btn" id="calPrevBtn" title="Previous"><i class="fa-solid fa-chevron-left"></i></button>
-          <button class="icon-btn" id="calNextBtn" title="Next"><i class="fa-solid fa-chevron-right"></i></button>
-          <h2 id="calTitle"></h2>
+
+      <div class="gcal-shell">
+        <div class="gcal-topbar">
+          <div class="gcal-topbar-left">
+            <div class="cal-nav">
+              <button type="button" class="btn btn-outline btn-sm gcal-today-btn" id="calTodayBtn">Today</button>
+              <div class="gcal-nav-arrows">
+                <button type="button" class="icon-btn gcal-arrow-btn" id="calPrevBtn" title="Previous" aria-label="Previous period"><i class="fa-solid fa-chevron-left"></i></button>
+                <button type="button" class="icon-btn gcal-arrow-btn" id="calNextBtn" title="Next" aria-label="Next period"><i class="fa-solid fa-chevron-right"></i></button>
+              </div>
+              <h2 id="calTitle"></h2>
+            </div>
+          </div>
+          <div class="gcal-topbar-right">
+            <div class="gcal-client-filter">
+              <select id="calClientFilter" aria-label="Filter calendar by client">
+                <option value="all">All Clients</option>
+              </select>
+            </div>
+            <div class="gcal-search-wrap">
+              <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+              <input type="search" id="calSearchInput" placeholder="Search events..." aria-label="Search calendar events" />
+            </div>
+            <div class="cal-views" id="calViews" role="group" aria-label="Calendar view">
+              <button type="button" data-calview="month" class="active">Month</button>
+              <button type="button" data-calview="week">Week</button>
+              <button type="button" data-calview="day">Day</button>
+              <button type="button" data-calview="agenda">Schedule</button>
+            </div>
+          </div>
         </div>
-        <div class="cal-views" id="calViews">
-          <button data-calview="month" class="active">Month</button>
-          <button data-calview="week">Week</button>
-          <button data-calview="day">Day</button>
-          <button data-calview="agenda">Agenda</button>
+
+        <div class="gcal-layout">
+          <aside class="gcal-sidebar">
+            <div class="card gcal-mini-card" id="calMini"></div>
+
+            <div class="card gcal-filters-card">
+              <div class="gcal-card-label">My Calendars</div>
+              <div class="cal-legend" id="calLegend">
+                <button type="button" class="cal-leg cal-payment on" data-type="payment">
+                  <span class="gcal-chk"></span>
+                  <span class="gcal-leg-name">Payments due</span>
+                  <em class="gcal-leg-count" data-cal-count="payment">0</em>
+                </button>
+                <button type="button" class="cal-leg cal-lead on" data-type="lead">
+                  <span class="gcal-chk"></span>
+                  <span class="gcal-leg-name">Lead follow-ups</span>
+                  <em class="gcal-leg-count" data-cal-count="lead">0</em>
+                </button>
+                <button type="button" class="cal-leg cal-job on" data-type="job">
+                  <span class="gcal-chk"></span>
+                  <span class="gcal-leg-name">Jobs due</span>
+                  <em class="gcal-leg-count" data-cal-count="job">0</em>
+                </button>
+                <button type="button" class="cal-leg cal-package on" data-type="package">
+                  <span class="gcal-chk"></span>
+                  <span class="gcal-leg-name">Package ends</span>
+                  <em class="gcal-leg-count" data-cal-count="package">0</em>
+                </button>
+                <button type="button" class="cal-leg cal-manual on" data-type="manual">
+                  <span class="gcal-chk"></span>
+                  <span class="gcal-leg-name">My events</span>
+                  <em class="gcal-leg-count" data-cal-count="manual">0</em>
+                </button>
+              </div>
+            </div>
+
+            <div class="card gcal-summary-card" id="calSummaryStats"></div>
+          </aside>
+
+          <div id="calBody" class="cal-body gcal-main"></div>
         </div>
       </div>
-      <div class="cal-legend" id="calLegend">
-        <button class="cal-leg cal-payment on" data-type="payment">Payments due</button>
-        <button class="cal-leg cal-lead on" data-type="lead">Lead follow-ups</button>
-        <button class="cal-leg cal-job on" data-type="job">Jobs due</button>
-        <button class="cal-leg cal-package on" data-type="package">Package ends</button>
-        <button class="cal-leg cal-manual on" data-type="manual">My events</button>
-      </div>
-      <div id="calBody" class="cal-body"></div>
     </section>
 
     <!-- ======================= DASHBOARD ======================= -->
+    <section class="view" id="view-no-access">
+      <div class="card" style="max-width:720px;margin:36px auto;padding:28px;text-align:center">
+        <h2>Access not assigned</h2>
+        <p style="color:var(--text-muted)">Your AgencyOS account does not currently have access to any module. Please contact the Owner to assign a role and permissions.</p>
+      </div>
+    </section>
+
     <section class="view active" id="view-dashboard">
       <div class="view-header">
         <div>
@@ -496,22 +559,24 @@
 
       <div class="task-overview-grid" id="taskOverview" aria-live="polite"></div>
       <div class="task-toolbar">
-        <div class="chip-filters" id="taskFilters">
-          <button type="button" class="chip active" data-f="mine">Mane assign <em>0</em></button>
-          <button type="button" class="chip" data-f="createdByMe">Mein assign karya <em>0</em></button>
-          <button type="button" class="chip" data-f="all">Badha <em>0</em></button>
+        <div class="task-search-wrap">
+          <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+          <input id="taskSearch" type="search" placeholder="Search tasks..." aria-label="Search tasks" />
         </div>
         <div class="task-tools">
-          <input id="taskSearch" type="search" placeholder="Search tasks..." aria-label="Search tasks" />
+          <select id="taskStatusFilter" aria-label="Filter by status">
+            <option value="all">All statuses</option>
+            <option value="Open">Open</option>
+            <option value="In Progress">In Progress</option>
+            <option value="Review">In Review</option>
+            <option value="Done">Done</option>
+          </select>
           <select id="taskPriorityFilter" aria-label="Filter by priority">
             <option value="all">All priorities</option><option value="Urgent">Urgent</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option>
           </select>
           <select id="taskAssigneeFilter" aria-label="Filter by assignee"><option value="all">All assignees</option></select>
-          <div class="task-view-switch" id="taskViewSwitch" role="group" aria-label="Task view">
-            <button type="button" class="active" data-task-view="list" title="List view" aria-label="List view" aria-pressed="true"><i class="fa-solid fa-list" aria-hidden="true"></i></button>
-            <button type="button" data-task-view="kanban" title="Kanban view" aria-label="Kanban view" aria-pressed="false"><i class="fa-solid fa-table-columns" aria-hidden="true"></i></button>
-            <button type="button" data-task-view="calendar" title="Calendar view" aria-label="Calendar view" aria-pressed="false"><i class="fa-regular fa-calendar-days" aria-hidden="true"></i></button>
-            <button type="button" data-task-view="reports" title="Reports view" aria-label="Reports view" aria-pressed="false"><i class="fa-solid fa-chart-column" aria-hidden="true"></i></button>
+          <div class="task-view-switch" id="taskViewSwitch">
+            <button type="button" id="taskViewToggleBtn" data-task-view-toggle="1" title="List view (click for Kanban)" aria-label="Switch task view (currently List)"><i class="fa-solid fa-list" aria-hidden="true"></i></button>
           </div>
         </div>
       </div>
@@ -530,6 +595,9 @@
               <input type="text" id="taskTitle" maxlength="140" required />
               <label class="lbl" for="taskAssignee">Assign to *</label>
               <select id="taskAssignee" required></select>
+              <label class="lbl" for="taskClient">Client (optional)
+                <select id="taskClient"><option value="">General task (no client)</option></select>
+              </label>
               <div class="form-row">
                 <div>
                   <label class="lbl" for="taskStatus">Status</label>
@@ -728,27 +796,176 @@
 
 
     <section class="view" id="view-work">
-      <div class="page-head">
-        <div><h1>Work</h1><p>Content Production · Social Media · Shoots · Designs · Festival Orders</p></div>
-        <div class="page-head-actions"><button class="btn btn-primary" id="workAddBtn"><i class="fa-solid fa-plus"></i> Add Work</button></div>
-      </div>
-      <div class="work-tabs" id="workTabs">
-        <button class="work-tab active" data-worktab="production">Content Production</button>
-        <button class="work-tab" data-worktab="social">Social Media</button>
-        <button class="work-tab" data-worktab="shoots">Shoots</button>
-        <button class="work-tab" data-worktab="designs">Design Projects</button>
-        <button class="work-tab" data-worktab="festival">64 Festival Posts</button>
-      </div>
-      <div id="workSummary" class="work-summary-grid"></div>
-      <div class="card work-panel">
-        <div class="work-toolbar">
-          <div class="toolbar-search"><i class="fa-solid fa-magnifying-glass"></i><input id="workSearch" placeholder="Search client, title, status…"></div>
-          <select id="workStageFilter"><option value="all">All Status</option><option>Shoot Planned</option><option>Assigned to Editor</option><option>Upload</option><option>Revision</option><option>Completed</option></select>
-          <button class="btn btn-ghost" id="workRefreshBtn"><i class="fa-solid fa-rotate"></i> Refresh</button>
+      <!-- Unified Work Hub (List / Dashboard / Categories / Kanban / Workload / Reports / Legacy) -->
+      <div id="workHubPage">
+        <div class="page-head work-hub-head">
+          <div>
+            <h1 id="workViewTitle">Work Hub</h1>
+            <p id="workViewSubtitle">Package Work · Single / One-Time Work · Internal Agency Work</p>
+          </div>
+          <div class="page-head-actions work-head-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="workAddInternalBtn"><i class="fa-solid fa-plus"></i> Internal Work</button>
+            <button type="button" class="btn btn-primary" id="workAddSingleBtn"><i class="fa-solid fa-plus"></i> Single Work</button>
+            <button type="button" class="btn btn-primary" id="workAddBtn" hidden><i class="fa-solid fa-plus"></i> Add Work</button>
+          </div>
         </div>
-        <div id="workList"></div>
+
+        <div class="work-tabs work-engine-tabs" id="workTabs">
+          <button type="button" class="work-tab active" data-worktab="dashboard"><i class="fa-solid fa-gauge"></i> Dashboard</button>
+          <button type="button" class="work-tab" data-worktab="all"><i class="fa-solid fa-layer-group"></i> All Work</button>
+          <button type="button" class="work-tab" data-worktab="package"><i class="fa-solid fa-boxes-stacked"></i> Package Work</button>
+          <button type="button" class="work-tab" data-worktab="single"><i class="fa-solid fa-wand-magic-sparkles"></i> Single Work</button>
+          <button type="button" class="work-tab" data-worktab="internal"><i class="fa-solid fa-building-user"></i> Internal Work</button>
+          <button type="button" class="work-tab" data-worktab="mine"><i class="fa-solid fa-user-check"></i> My Work</button>
+          <button type="button" class="work-tab" data-worktab="workload"><i class="fa-solid fa-users-gear"></i> Team Workload</button>
+          <button type="button" class="work-tab" data-worktab="kanban"><i class="fa-solid fa-table-columns"></i> Kanban</button>
+          <button type="button" class="work-tab" data-worktab="reports"><i class="fa-solid fa-chart-pie"></i> Reports</button>
+          <button type="button" class="work-tab" data-worktab="festival"><i class="fa-solid fa-gift"></i> 64 Festival Posts</button>
+        </div>
+
+        <!-- Unified Engine Container -->
+        <div id="workEngineContainer">
+          <div id="workSummary" class="work-summary-grid"></div>
+          <div class="card work-panel" id="workEngineFilterCard" hidden>
+            <div class="work-engine-toolbar">
+              <div class="toolbar-search"><i class="fa-solid fa-magnifying-glass"></i><input id="weSearch" placeholder="Search Work ID, client name, title…"></div>
+              <select id="weCategoryFilter"><option value="all">All Categories</option><option value="package">Package Work</option><option value="single">Single Work</option><option value="internal">Internal Work</option></select>
+              <select id="weClientFilter"><option value="all">All Clients</option></select>
+              <select id="weAssigneeFilter"><option value="all">All Members</option></select>
+              <select id="weStatusFilter"><option value="all">All Stages</option><option>Brief Received</option><option>Assigned</option><option>Designing / Editing</option><option>Internal Review</option><option>Client Review</option><option>Revision</option><option>Approved</option><option>Delivered</option><option value="overdue">Overdue Only</option></select>
+              <select id="wePriorityFilter"><option value="all">All Priorities</option><option>Urgent</option><option>High</option><option>Medium</option><option>Low</option></select>
+              <input type="date" id="weDateFrom" title="From Date" />
+              <input type="date" id="weDateTo" title="To Date" />
+              <button type="button" class="btn btn-ghost btn-sm" id="weResetFilters" title="Reset filters"><i class="fa-solid fa-rotate-left"></i></button>
+            </div>
+          </div>
+          <div id="workEngineBody"></div>
+        </div>
+
+        <!-- Legacy Work Container (64 Festival Posts, Social, Production, Shoots, Designs) -->
+        <div id="workLegacyContainer" hidden>
+          <div id="workLegacySummary" class="work-summary-grid"></div>
+          <div class="card work-panel">
+            <div class="work-toolbar">
+              <div class="toolbar-search"><i class="fa-solid fa-magnifying-glass"></i><input id="workSearch" placeholder="Search client, title, status…"></div>
+              <select id="workStageFilter"><option value="all">All Status</option><option>Shoot Planned</option><option>Assigned to Editor</option><option>Upload</option><option>Revision</option><option>Completed</option></select>
+              <button class="btn btn-ghost" id="workRefreshBtn"><i class="fa-solid fa-rotate"></i> Refresh</button>
+            </div>
+            <div id="workList"></div>
+          </div>
+        </div>
       </div>
+
+      <!-- Universal Work Detail Page (#work/WRK-XXXX) -->
+      <div id="workDetailPage" hidden></div>
     </section>
+
+    <!-- Add / Edit Single or Internal Work Modal -->
+    <div class="modal-overlay" id="workEngineModalOverlay" hidden>
+      <div class="modal modal-lg work-engine-modal">
+        <div class="modal-head">
+          <div>
+            <h2 id="weModalTitle">Add Single Work</h2>
+            <p class="modal-subtitle" id="weModalSubtitle">Creates a unified Work record linked cleanly with One-Time Jobs &amp; Payments.</p>
+          </div>
+          <button type="button" class="icon-btn" id="closeWeModal"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <form class="modal-body" id="weWorkForm">
+          <input type="hidden" id="weEditId" />
+          <input type="hidden" id="weCategory" value="single" />
+          <input type="hidden" id="weOneTimeJobId" value="" />
+
+          <div class="we-cat-switch" id="weCatSwitch">
+            <button type="button" class="we-cat-pill active" data-wecat="single"><i class="fa-solid fa-wand-magic-sparkles"></i> Single / One-Time Work</button>
+            <button type="button" class="we-cat-pill" data-wecat="internal"><i class="fa-solid fa-building-user"></i> Internal / Agency Work</button>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group" id="weClientGroup">
+              <label>Client <span id="weClientReq">*</span></label>
+              <select id="weClientSelect"><option value="">Select Client…</option></select>
+            </div>
+            <div class="form-group">
+              <label>Work Type *</label>
+              <select id="weWorkType" required></select>
+            </div>
+            <div class="form-group full">
+              <label>Work Title *</label>
+              <input type="text" id="weTitle" required placeholder="e.g., Diwali Offer Single Post / Agency Website Redesign" />
+            </div>
+            <div class="form-group" id="weProjectGroupWrap" hidden>
+              <label>Project Group (Internal)</label>
+              <input type="text" id="weProjectGroup" placeholder="e.g., Q4 Agency Rebrand, Website v2" />
+            </div>
+            <div class="form-group">
+              <label>Workflow Stage</label>
+              <select id="weStatus">
+                <option>Brief Received</option><option>Assigned</option><option>Designing / Editing</option>
+                <option>Internal Review</option><option>Client Review</option><option>Revision</option>
+                <option>Approved</option><option>Delivered</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Priority</label>
+              <select id="wePriority">
+                <option>Medium</option><option>Urgent</option><option>High</option><option>Low</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Start Date</label>
+              <input type="date" id="weStartDate" />
+            </div>
+            <div class="form-group">
+              <label>Due Date</label>
+              <input type="date" id="weDueDate" />
+            </div>
+            <div class="form-group" id="weAmountGroup">
+              <label>Amount (₹) <span class="muted">(0 = Free Work)</span></label>
+              <input type="number" id="weAmount" min="0" step="0.01" placeholder="0" />
+            </div>
+            <div class="form-group" id="wePayStatusGroup">
+              <label>Payment Status</label>
+              <select id="wePaymentStatus">
+                <option value="Free">Free / No Charge (₹0)</option>
+                <option value="Pending">Pending</option>
+                <option value="Partial">Partial</option>
+                <option value="Paid">Paid</option>
+              </select>
+            </div>
+            <div class="form-group full">
+              <label>Assigned Designers / Editors / Members</label>
+              <div class="we-assignee-picker" id="weAssigneePicker"></div>
+            </div>
+            <div class="form-group full">
+              <label>Description / Brief</label>
+              <textarea id="weDescription" rows="3" placeholder="Design requirements, dimensions, copy, CTA, references…"></textarea>
+            </div>
+            <div class="form-group">
+              <label>Canva Link</label>
+              <input type="url" id="weCanvaLink" placeholder="https://www.canva.com/design/…" />
+            </div>
+            <div class="form-group">
+              <label>Google Drive Link</label>
+              <input type="url" id="weDriveLink" placeholder="https://drive.google.com/…" />
+            </div>
+            <div class="form-group full" id="weRefUploadWrap">
+              <label>Reference Images / Files <span class="muted">(Optional — max 25MB/file)</span></label>
+              <input type="file" id="weRefFilesInput" multiple accept="image/*,.pdf,.mp4,.mov,.zip,.docx,.xlsx,.txt" />
+              <div id="weRefFilesPreview" class="we-ref-preview"></div>
+            </div>
+            <div class="form-group full">
+              <label>Internal Notes</label>
+              <textarea id="weInternalNotes" rows="2" placeholder="Team-only instructions or production notes…"></textarea>
+            </div>
+          </div>
+
+          <div class="modal-foot">
+            <button type="button" class="btn btn-ghost" id="cancelWeModal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="saveWeBtn"><i class="fa-solid fa-check"></i> Save Work</button>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <div class="modal-overlay" id="workModalOverlay" hidden>
       <div class="modal modal-lg">
@@ -884,28 +1101,57 @@
       <div class="view-header export-header">
         <div>
           <h1>Export</h1>
+          <p class="view-subtitle">Export all agency records or select one or more clients.</p>
         </div>
-        <div class="export-view-toggle" role="group" aria-label="Export layout">
-          <button type="button" class="btn btn-primary" id="exportCardViewBtn" aria-pressed="true">
-            <i class="fa-solid fa-grip"></i> Cards
-          </button>
-          <button type="button" class="btn btn-outline" id="exportListViewBtn" aria-pressed="false">
-            <i class="fa-solid fa-list"></i> List
-          </button>
+        <div class="export-header-actions">
+          <div class="export-client-picker" id="exportClientPicker">
+            <button type="button" class="cs-btn export-client-btn" id="exportClientBtn" aria-expanded="false" aria-haspopup="listbox">
+              <span class="cs-label" id="exportClientBtnLabel">All Clients</span>
+              <span class="cs-caret"><svg width="10" height="6" viewBox="0 0 10 6" fill="none"><path d="M1 1L5 5L9 1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            </button>
+            <div class="export-client-pop" id="exportClientPop" hidden>
+              <div class="export-client-pop-head">
+                <input type="search" id="exportClientSearch" class="cs-search" placeholder="Search clients..." autocomplete="off" />
+                <div class="export-client-pop-actions">
+                  <button type="button" class="btn btn-outline btn-sm" id="exportClientPickPending">Pending Only</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="exportClientPickClear">Clear</button>
+                </div>
+              </div>
+              <div class="export-client-options" id="exportClientOptions"></div>
+            </div>
+          </div>
+          <div class="export-view-toggle" id="exportViewSwitch">
+            <button type="button" id="exportLayoutToggleBtn" title="Cards view (click for List)" aria-label="Switch export layout (currently Cards)" aria-pressed="false">
+              <i class="fa-solid fa-grip" aria-hidden="true"></i>
+            </button>
+          </div>
         </div>
+      </div>
+
+      <div class="export-client-banner" id="exportClientBanner" hidden>
+        <div class="export-client-banner-info">
+          <i class="fa-solid fa-user-check" aria-hidden="true"></i>
+          <div class="export-client-banner-content">
+            <div class="export-client-chips" id="exportClientChips"></div>
+            <span id="exportClientBannerText"></span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" id="exportClientClear"><i class="fa-solid fa-xmark"></i> Show All Clients</button>
       </div>
 
       <div class="export-grid" id="exportGrid">
         <div class="card export-card">
           <div class="export-icon green"><i class="fa-solid fa-file-excel"></i></div>
           <h3>Excel Export</h3>
-          <button class="btn btn-outline" id="exportExcelBtn">Export Excel</button>
+          <div class="export-card-body">
+            <button class="btn btn-outline" id="exportExcelBtn">Export Excel</button>
+          </div>
         </div>
 
         <div class="card export-card">
           <div class="export-icon blue"><i class="fa-solid fa-file-csv"></i></div>
           <h3>CSV Export</h3>
-          <div class="export-actions">
+          <div class="export-card-body export-actions">
             <button class="btn btn-outline" id="exportCsvBtn">Payments CSV</button>
             <button class="btn btn-outline" id="exportExpensesCsvBtn">Expenses CSV</button>
           </div>
@@ -914,29 +1160,35 @@
         <div class="card export-card">
           <div class="export-icon red"><i class="fa-solid fa-file-pdf"></i></div>
           <h3>PDF Export</h3>
-          <button class="btn btn-outline" id="exportPdfBtn">Export PDF</button>
+          <div class="export-card-body">
+            <button class="btn btn-outline" id="exportPdfBtn">Export PDF</button>
+          </div>
         </div>
 
         <div class="card export-card">
           <div class="export-icon red"><i class="fa-solid fa-file-pdf"></i></div>
           <h3>PDF Reports</h3>
-          <select id="pdfMonthSelect" class="select-block"></select>
-          <div id="pdfCustomRange" class="export-custom-range" style="display:none;">
-            <label>From <input type="date" id="pdfFrom" /></label>
-            <label>To <input type="date" id="pdfTo" /></label>
-          </div>
-          <div class="export-actions">
-            <button class="btn btn-outline" id="pdfExpensesBtn">Expenses PDF</button>
-            <button class="btn btn-outline" id="pdfPendingBtn">Pending PDF</button>
-            <button class="btn btn-outline" id="pdfReceivedBtn">Received PDF</button>
+          <div class="export-card-body export-reports-body">
+            <select id="pdfMonthSelect" class="select-block"></select>
+            <div id="pdfCustomRange" class="export-custom-range" style="display:none;">
+              <label>From <input type="date" id="pdfFrom" /></label>
+              <label>To <input type="date" id="pdfTo" /></label>
+            </div>
+            <div class="export-actions">
+              <button class="btn btn-outline" id="pdfExpensesBtn">Expenses PDF</button>
+              <button class="btn btn-outline" id="pdfPendingBtn">Pending PDF</button>
+              <button class="btn btn-outline" id="pdfReceivedBtn">Received PDF</button>
+            </div>
           </div>
         </div>
 
         <div class="card export-card">
           <div class="export-icon teal"><i class="fa-solid fa-print"></i></div>
           <h3>Print Invoice</h3>
-          <select id="invoicePaymentSelect" class="select-block"></select>
-          <button class="btn btn-outline" id="printInvoiceBtn">Print Invoice</button>
+          <div class="export-card-body export-invoice-body">
+            <select id="invoicePaymentSelect" class="select-block"></select>
+            <button class="btn btn-outline" id="printInvoiceBtn">Print Invoice</button>
+          </div>
         </div>
       </div>
     </section>
@@ -1248,42 +1500,58 @@
 
     <!-- ======================= SETTINGS ======================= -->
     <section class="view" id="view-settings">
-      <div class="view-header">
-        <div>
-          <h1>Settings</h1>
-          <p class="view-subtitle">Configure your agency profile and appearance.</p>
+      <div class="settings-shell">
+        <div class="view-header settings-view-header">
+          <div>
+            <h1>Settings</h1>
+            <p class="view-subtitle">Configure your agency profile, workspace appearance, team members, and role permissions.</p>
+          </div>
         </div>
-      </div>
 
-      <div class="card settings-card">
-        <form id="settingsForm">
-          <div class="form-group">
-            <label>Company Name</label>
-            <input type="text" id="settingCompanyName" placeholder="Your Agency Name" />
-          </div>
-          <div class="form-group">
-            <label>Currency Symbol</label>
-            <input type="text" id="settingCurrency" placeholder="₹" maxlength="3" />
-          </div>
-          <div class="form-group">
-            <label>Theme Color</label>
-            <div class="theme-swatches" id="themeSwatches">
-              <button type="button" class="swatch orange" data-theme="orange" title="Orange"></button>
-              <button type="button" class="swatch teal" data-theme="teal" title="Teal"></button>
-              <button type="button" class="swatch violet" data-theme="violet" title="Violet"></button>
-              <button type="button" class="swatch blue" data-theme="blue" title="Blue"></button>
-              <button type="button" class="swatch rose" data-theme="rose" title="Rose"></button>
+        <div class="card settings-card settings-panel">
+          <div class="settings-card-header">
+            <div class="settings-card-title-group">
+              <div class="settings-card-icon"><i class="fa-solid fa-sliders"></i></div>
+              <div>
+                <h3>Agency Profile &amp; Appearance</h3>
+                <p>Customize your agency identity, default currency, accent color, and theme mode.</p>
+              </div>
             </div>
           </div>
-          <div class="form-group">
-            <label>Appearance</label>
-            <div class="mode-toggle-group">
-              <button type="button" class="mode-btn active" id="lightModeBtn"><i class="fa-solid fa-sun"></i> Light Mode</button>
-              <button type="button" class="mode-btn" id="darkModeBtn"><i class="fa-solid fa-moon"></i> Dark Mode</button>
+
+          <form id="settingsForm">
+            <div class="settings-profile-grid">
+              <div class="form-group">
+                <label for="settingCompanyName">Company Name</label>
+                <input type="text" id="settingCompanyName" placeholder="Your Agency Name" />
+              </div>
+              <div class="form-group">
+                <label for="settingCurrency">Currency Symbol</label>
+                <input type="text" id="settingCurrency" placeholder="₹" maxlength="3" />
+              </div>
+              <div class="form-group">
+                <label>Theme Color</label>
+                <div class="theme-swatches" id="themeSwatches">
+                  <button type="button" class="swatch orange" data-theme="orange" title="Orange"></button>
+                  <button type="button" class="swatch teal" data-theme="teal" title="Teal"></button>
+                  <button type="button" class="swatch violet" data-theme="violet" title="Violet"></button>
+                  <button type="button" class="swatch blue" data-theme="blue" title="Blue"></button>
+                  <button type="button" class="swatch rose" data-theme="rose" title="Rose"></button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Appearance</label>
+                <div class="mode-toggle-group">
+                  <button type="button" class="mode-btn active" id="lightModeBtn"><i class="fa-solid fa-sun"></i> Light Mode</button>
+                  <button type="button" class="mode-btn" id="darkModeBtn"><i class="fa-solid fa-moon"></i> Dark Mode</button>
+                </div>
+              </div>
             </div>
-          </div>
-          <button type="submit" class="btn btn-primary"><i class="fa-solid fa-check"></i> Save Settings</button>
-        </form>
+            <div class="settings-form-actions">
+              <button type="submit" class="btn btn-primary"><i class="fa-solid fa-check"></i> Save Settings</button>
+            </div>
+          </form>
+        </div>
       </div>
     </section>
 
@@ -1447,9 +1715,10 @@
     </div>
     <form id="calEventForm" class="modal-body">
       <div class="form-grid">
-        <div class="form-group full"><label>Title *</label><input type="text" id="calTitleInput" required placeholder="e.g. Shoot at Dr. Shah clinic" /></div>
-        <div class="form-group"><label>Date *</label><input type="date" id="calDateInput" required /></div>
-        <div class="form-group"><label>&nbsp;</label><label style="display:flex;gap:8px;align-items:center;font-weight:500;"><input type="checkbox" id="calAllDayInput" checked /> All day</label></div>
+        <div class="form-group full"><label for="calTitleInput">Title *</label><input type="text" id="calTitleInput" required placeholder="e.g. Shoot at Dr. Shah clinic" /></div>
+        <div class="form-group full"><label for="calClientInput">Client (optional)</label><select id="calClientInput"><option value="">General event (no client)</option></select></div>
+        <div class="form-group"><label for="calDateInput">Date *</label><input type="date" id="calDateInput" required /></div>
+        <div class="form-group"><label>&nbsp;</label><label class="gcal-allday-check"><input type="checkbox" id="calAllDayInput" checked /> All day</label></div>
         <div class="form-group" id="calStartWrap"><label>Start time</label><input type="time" id="calStartInput" /></div>
         <div class="form-group" id="calEndWrap"><label>End time</label><input type="time" id="calEndInput" /></div>
         <div class="form-group full"><label>Notes</label><textarea id="calNotesInput" rows="2"></textarea></div>
@@ -2256,6 +2525,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js"></script>
-<script src="script.js?v=12"></script>
+<script src="script.js?v=23"></script>
 </body>
 </html>

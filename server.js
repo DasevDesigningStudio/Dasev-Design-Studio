@@ -8,11 +8,13 @@ const fs = require("fs");
 const path = require("path");
 const multer = require("multer");
 const { Pool } = require("pg");
+const workEngine = require("./modules/work-engine");
+const { mountWorkRoutes } = require("./modules/work-routes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(express.json());
+app.use(express.json({ limit: "25mb" }));
 
 // Static files (index.html, style.css, script.js, etc.)
 /* ---------------------------------------------------------------------- */
@@ -149,6 +151,8 @@ const ROUTE_RULES = [
   [/^\/activity$/, () => "activity"],
   [/^\/(users|roles)(\/|$)/, () => "team"],
   [/^\/festival-orders\/[^/]+\/payment(\/|$)/, () => "payments"],
+  [/^\/work-engine\/items\/[^/]+\/payments(\/|$)/, () => "payments"],
+  [/^\/work-engine(\/|$)/, getOrElse("work", "work")],
   [/^\/(work|production|shoots|designs|social-media|social-management|monthly-cycles|festival-orders)(\/|$)/, getOrElse("work", "work")]
 ];
 
@@ -184,6 +188,12 @@ function containsMoneyInput(value) {
     if (MONEY_KEYS.has(key)) return true;
     if (containsMoneyInput(child)) return true;
   }
+  return false;
+}
+function containsBillableWorkMoney(body) {
+  if (!body || typeof body !== "object") return false;
+  if (Number(body.amount) > 0 || Number(body.paidAmount) > 0 || Number(body.totalAmount) > 0) return true;
+  if (Array.isArray(body.paymentHistory) && body.paymentHistory.length > 0) return true;
   return false;
 }
 
@@ -734,6 +744,8 @@ async function initDb() {
   `);
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS app_backups_day_kind ON app_backups (day, kind)");
   await migrateInlineFiles();
+  await workEngine.initWorkSchema(pool);
+  await workEngine.syncWorkFoundation(pool, loadData, saveData);
   await applyOwnerReset();
 }
 
@@ -2205,8 +2217,11 @@ app.use("/api", async (req, res, next) => {
       if (!(await userCan(req.user, need, action))) return res.status(403).json({ error: "Aa action mate permission nathi." });
       // Financial fields embedded in Work/Calendar records still require explicit Payments write access.
       if (need !== "payments" && !SAFE_METHODS.has(req.method) && containsMoneyInput(req.body)) {
-        const moneyAction = req.method === "DELETE" ? "delete" : action;
-        if (!(await userCan(req.user,"payments",moneyAction))) return res.status(403).json({error:"Financial fields mate Payments permission joie."});
+        const allowZeroWork = /^\/work-engine\/items(\/|$)/.test(req.path) && !containsBillableWorkMoney(req.body);
+        if (!allowZeroWork) {
+          const moneyAction = req.method === "DELETE" ? "delete" : action;
+          if (!(await userCan(req.user,"payments",moneyAction))) return res.status(403).json({error:"Financial fields mate Payments permission joie."});
+        }
       }
     } else if (/^\/files\/f_[a-f0-9]{32}$/.test(req.path)) {
       if (!(await userCan(req.user,"clients","view")) && !(await userCan(req.user,"work","view"))) return res.status(403).json({error:"File access denied."});
@@ -2222,13 +2237,24 @@ app.use("/api", async (req, res, next) => {
         const fileId = req.path.split("/").pop();
         const fileData = await loadData();
         const refs = findFileScopes(fileData, fileId);
-        if (!refs.length || !refs.some(aliasSet => aliasSet.length === 0 || aliasSet.some(key => keys.has(key)))) return res.status(404).json({error:"File not found."});
+        let allowed = refs.length && refs.some(aliasSet => aliasSet.length === 0 || aliasSet.some(key => keys.has(key)));
+        if (!allowed) {
+          const wfRes = await pool.query(
+            `SELECT w.client_key, w.client_id, w.client_mobile, w.client_name
+             FROM work_files wf JOIN work_items w ON w.id = wf.work_id
+             WHERE wf.app_file_id = $1`, [fileId]
+          );
+          if (wfRes.rows.some(r => !r.client_key || [r.client_key, r.client_id, r.client_mobile, r.client_name].filter(Boolean).some(k => keys.has(String(k))))) {
+            allowed = true;
+          }
+        }
+        if (!allowed) return res.status(404).json({error:"File not found."});
       }
       if (!(await assertClientScopeRequest(req, keys))) return res.status(404).json({error:"Record not found."});
       const orig = res.json.bind(res);
       res.json = (body) => {
         body = filterClientScopedResponse(req.path, body, keys);
-        if (!canMoney(req.user) && /^\/(clients|packages|one-time-jobs|calendar|festival-orders)/.test(req.path)) body=stripMoney(req.path, body);
+        if (!canMoney(req.user) && /^\/(clients|packages|one-time-jobs|calendar|festival-orders|work-engine)/.test(req.path)) body=stripMoney(req.path, body);
         return orig(body);
       };
     } else if (!canMoney(req.user)) {
@@ -2918,7 +2944,86 @@ function normalizeCalendarEvent(input, existing = {}) {
 app.get("/api/calendar", async (req, res) => {
   try {
     const data = await loadData();
-    res.json({ events: buildCalendarEvents(data) });
+    const events = buildCalendarEvents(data);
+    const scopeKeys = await allowedClientKeys(req.user);
+    const seen = new Set(events.map((e) => e.id));
+
+    // Append Work Start / Due / Review / Delivery events (no duplicates)
+    try {
+      const isManager = workEngine.userCanManageAllWork(req.user);
+      const { rows: wRows } = await dbq().query(
+        `SELECT * FROM work_items w
+         WHERE ($1::boolean OR w.created_by = $2 OR EXISTS (SELECT 1 FROM work_assignments a WHERE a.work_id = w.id AND a.user_id = $2))`,
+        [isManager, req.user.id]
+      );
+      for (const w of wRows) {
+        if (scopeKeys !== null && w.client_key && ![w.client_key, w.client_id, w.client_mobile, w.client_name].filter(Boolean).some((k) => scopeKeys.has(String(k)))) {
+          continue;
+        }
+        const pushWorkEvt = (kind, dateVal, prefix, statusOk = true) => {
+          if (!statusOk || !dateVal) return;
+          const date = String(dateVal).slice(0, 10);
+          if (!DATE_RE.test(date)) return;
+          const id = `auto:work-${kind}:${w.id}`;
+          if (seen.has(id)) return;
+          seen.add(id);
+          events.push({
+            id,
+            source: "auto",
+            type: kind === "due" ? "job" : "manual",
+            workCategory: w.category,
+            workId: w.id,
+            date,
+            allDay: true,
+            title: `${prefix}: ${w.title}`,
+            clientId: w.client_id || w.client_key || "",
+            clientName: w.client_name || (w.category === "internal" ? "Internal" : ""),
+            notes: `${w.work_type || w.category} · ${w.status}`,
+            link: `work/${w.id}`
+          });
+        };
+        if (w.status !== "Delivered") {
+          pushWorkEvt("start", w.start_date, "Work Start");
+          // Avoid duplicate calendar dot if one_time_job_id already generated auto:job:<id> on same due date
+          const hasLegacyJobEvt = w.one_time_job_id && events.some((e) => e.id === `auto:job:${w.one_time_job_id}` && e.date === String(w.due_date || "").slice(0, 10));
+          if (!hasLegacyJobEvt) pushWorkEvt("due", w.due_date, "Work Due");
+          pushWorkEvt("review", w.review_date, "Review Deadline");
+        } else {
+          pushWorkEvt("delivered", w.delivered_date, "Delivered", true);
+        }
+      }
+
+      // Append Task deadlines from canonical tasks table (never duplicate across views)
+      const { rows: tRows } = await dbq().query(
+        `SELECT id, title, status, due_date, priority, client_key, work_id, assigned_to_name
+         FROM tasks
+         WHERE due_date IS NOT NULL AND status <> 'Done'
+           AND ($1::boolean OR assigned_to = $2 OR created_by = $2)
+           AND ($3::boolean OR client_key IS NULL OR client_key = ANY($4::text[]))`,
+        [isOwnerOrManager(req.user), req.user.id, scopeKeys === null, scopeKeys === null ? [] : [...scopeKeys]]
+      );
+      for (const t of tRows) {
+        const date = String(t.due_date).slice(0, 10);
+        if (!DATE_RE.test(date)) continue;
+        const id = `auto:task:${t.id}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        events.push({
+          id,
+          source: "auto",
+          type: "lead",
+          date,
+          allDay: true,
+          title: `Task Due: ${t.title}`,
+          clientId: t.client_key || "",
+          clientName: t.assigned_to_name ? `Assignee: ${t.assigned_to_name}` : "",
+          notes: `${t.priority} · ${t.status}`,
+          link: t.work_id ? `work/${t.work_id}` : "tasks"
+        });
+      }
+    } catch (_) {}
+
+    res.json({ events });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -3044,6 +3149,11 @@ app.put("/api/client-profiles/:key", async (req, res) => {
 /* ---------------------------------------------------------------------- */
 
 function syncMirroredPayment(data, entity, sourceType) {
+  // Rule: Amount may be zero; free work must not create unnecessary payment records.
+  if (sourceType === "one-time-job" && (Number(entity.totalAmount) || 0) <= 0 && !(entity.paymentHistory && entity.paymentHistory.length)) {
+    removeMirroredPayment(data, sourceType, entity.id);
+    return;
+  }
   const idx = data.payments.findIndex((p) => p.sourceType === sourceType && p.sourceId === entity.id);
   const record = {
     id: idx >= 0 ? data.payments[idx].id : nextPaymentId(data.payments),
@@ -3105,6 +3215,8 @@ app.post("/api/one-time-jobs", async (req, res) => {
     job.createdAt = new Date().toISOString();
     data.oneTimeJobs.push(job);
     syncMirroredPayment(data, job, "one-time-job");
+    const workRow = await workEngine.syncOneTimeJobToWork(dbq(), job, data, req.user);
+    if (workRow) job.workId = workRow.id;
     await saveData(data);
     res.json(job);
   } catch (err) {
@@ -3119,9 +3231,12 @@ app.put("/api/one-time-jobs/:id", async (req, res) => {
     if (idx === -1) return res.status(404).json({ error: "One-time job not found" });
     const updated = normalizeOneTimeJob(req.body, data.oneTimeJobs[idx]);
     updated.id = data.oneTimeJobs[idx].id;
+    updated.workId = data.oneTimeJobs[idx].workId || "";
     retargetClientId(data, data.oneTimeJobs[idx], updated);
     data.oneTimeJobs[idx] = updated;
     syncMirroredPayment(data, updated, "one-time-job");
+    const workRow = await workEngine.syncOneTimeJobToWork(dbq(), updated, data, req.user);
+    if (workRow) updated.workId = workRow.id;
     await saveData(data);
     res.json(updated);
   } catch (err) {
@@ -3137,6 +3252,7 @@ app.delete("/api/one-time-jobs/:id", async (req, res) => {
     data.oneTimeJobs.splice(idx, 1);
     removeMirroredPayment(data, "one-time-job", req.params.id);
     await saveData(data);
+    await dbq().query("DELETE FROM work_items WHERE one_time_job_id = $1", [req.params.id]);
     res.json({ success: true, message: "One-time job deleted" });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -3154,6 +3270,7 @@ app.post("/api/one-time-jobs/:id/payments", async (req, res) => {
     data.oneTimeJobs[idx] = normalizeOneTimeJob(job, job);
     syncMirroredPayment(data, data.oneTimeJobs[idx], "one-time-job");
     await saveData(data);
+    await workEngine.syncOneTimeJobToWork(dbq(), data.oneTimeJobs[idx], data, req.user);
     res.json(data.oneTimeJobs[idx]);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -3170,6 +3287,7 @@ app.delete("/api/one-time-jobs/:id/payments/:entryId", async (req, res) => {
     data.oneTimeJobs[idx] = normalizeOneTimeJob(job, job);
     syncMirroredPayment(data, data.oneTimeJobs[idx], "one-time-job");
     await saveData(data);
+    await workEngine.syncOneTimeJobToWork(dbq(), data.oneTimeJobs[idx], data, req.user);
     res.json(data.oneTimeJobs[idx]);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -3205,6 +3323,9 @@ app.post("/api/packages", async (req, res) => {
     data.packages.push(pkg);
     syncMirroredPayment(data, pkg, "package");
     await saveData(data);
+    if (pkg.status === "Active") {
+      await workEngine.generateDeliverablesForPackage(dbq(), pkg, req.user, true);
+    }
     res.json(enrichPackage(pkg));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -3222,6 +3343,9 @@ app.put("/api/packages/:id", async (req, res) => {
     data.packages[idx] = updated;
     syncMirroredPayment(data, updated, "package");
     await saveData(data);
+    if (updated.status === "Active") {
+      await workEngine.generateDeliverablesForPackage(dbq(), updated, req.user, true);
+    }
     res.json(enrichPackage(updated));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -4105,6 +4229,7 @@ function taskOut(row) {
     createdBy: row.created_by == null ? "" : String(row.created_by),
     createdByName: row.created_by_name || "",
     clientKey: row.client_key || "",
+    workId: row.work_id || "",
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : "",
     completedAt,
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : "",
@@ -4446,6 +4571,23 @@ app.post("/api/restore", upload.single("backupFile"), reenterDb, async (req, res
   } catch (err) {
     res.status(500).json({ error: "Invalid backup file: " + err.message });
   }
+});
+
+mountWorkRoutes(app, {
+  pool,
+  dbq,
+  loadData,
+  saveData,
+  allowedClientKeys,
+  userCan,
+  canMoney,
+  logActivity,
+  syncMirroredPayment,
+  removeMirroredPayment,
+  normalizeOneTimeJob,
+  normalizePaymentHistoryEntry,
+  buildClients,
+  nextId
 });
 
 /* ---------------------------------------------------------------------- */

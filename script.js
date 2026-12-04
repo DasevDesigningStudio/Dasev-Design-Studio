@@ -178,6 +178,40 @@
     updateProductionRevision: (id, revId, data) => api(`/api/production/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revId)}`, { method:"PATCH", body:JSON.stringify(data) }),
     deleteContentProduction: (id) => api(`/api/production/${encodeURIComponent(id)}`, { method:"DELETE" }),
 
+    workEngineMeta: () => api("/api/work-engine/meta"),
+    workEngineDashboard: () => api("/api/work-engine/dashboard"),
+    workEngineItems: (params = {}) => {
+      const q = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "" && v !== "all") q.set(k, v); });
+      return api(`/api/work-engine/items${q.toString() ? `?${q.toString()}` : ""}`);
+    },
+    workEngineCreate: (data) => api("/api/work-engine/items", { method: "POST", body: JSON.stringify(data) }),
+    workEngineDetail: (id) => api(`/api/work-engine/items/${encodeURIComponent(id)}`),
+    workEngineUpdate: (id, data) => api(`/api/work-engine/items/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) }),
+    workEngineStage: (id, status) => api(`/api/work-engine/items/${encodeURIComponent(id)}/stage`, { method: "PATCH", body: JSON.stringify({ status }) }),
+    workEngineAssign: (id, assigneeIds) => api(`/api/work-engine/items/${encodeURIComponent(id)}/assignments`, { method: "PUT", body: JSON.stringify({ assigneeIds }) }),
+    workEngineDelete: (id) => api(`/api/work-engine/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    workEngineAddTask: (id, data) => api(`/api/work-engine/items/${encodeURIComponent(id)}/tasks`, { method: "POST", body: JSON.stringify(data) }),
+    workEngineAddFile: (id, data) => api(`/api/work-engine/items/${encodeURIComponent(id)}/files`, { method: "POST", body: JSON.stringify(data) }),
+    workEngineDeleteFile: (id, fileId) => api(`/api/work-engine/items/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}`, { method: "DELETE" }),
+    workEngineAddRevision: (id, data) => api(`/api/work-engine/items/${encodeURIComponent(id)}/revisions`, { method: "POST", body: JSON.stringify(data) }),
+    workEngineUpdateRevision: (id, revId, data) => api(`/api/work-engine/items/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revId)}`, { method: "PATCH", body: JSON.stringify(data) }),
+    workEngineApprove: (id, data) => api(`/api/work-engine/items/${encodeURIComponent(id)}/approvals`, { method: "POST", body: JSON.stringify(data) }),
+    workEngineTeamWorkload: () => api("/api/work-engine/team-workload"),
+    workEngineDeliverables: (params = {}) => {
+      const q = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => { if (v && v !== "all") q.set(k, v); });
+      return api(`/api/work-engine/deliverables${q.toString() ? `?${q.toString()}` : ""}`);
+    },
+    workEngineGenerateDeliverables: (pkgId) => api(`/api/work-engine/packages/${encodeURIComponent(pkgId)}/generate-deliverables`, { method: "POST" }),
+    workEngineUpdateDeliverable: (id, data) => api(`/api/work-engine/deliverables/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) }),
+    workEngineAddPayment: (id, data) => api(`/api/work-engine/items/${encodeURIComponent(id)}/payments`, { method: "POST", body: JSON.stringify(data) }),
+    workEngineReports: (params = {}) => {
+      const q = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => { if (v) q.set(k, v); });
+      return api(`/api/work-engine/reports${q.toString() ? `?${q.toString()}` : ""}`);
+    },
+
     getClientOverview: (key) => api(`/api/clients/${encodeURIComponent(key)}/overview`),
 
     getClientProfiles: () => api("/api/client-profiles"),
@@ -280,6 +314,13 @@
     return dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
   }
 
+  function fmtDateTime(d) {
+    if (!d) return "—";
+    const dt = new Date(d);
+    if (isNaN(dt)) return String(d);
+    return dt.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true });
+  }
+
   function escapeHtml(str) {
     return (str ?? "").toString()
       .replace(/&/g, "&amp;")
@@ -346,7 +387,14 @@
     if (target) target.classList.add("active");
 
     $$(".nav-item[data-view]").forEach((nav) => {
-      nav.classList.toggle("active", nav.dataset.view === view);
+      if (view === "work") {
+        const sub = arg || "dashboard";
+        const href = (nav.getAttribute("href") || "").replace(/^#/, "");
+        const matchSub = href === `work/${sub}` || (!["festival","all","single","package","internal","dashboard","mine","workload","kanban","reports"].includes(sub) && href === "work/all");
+        nav.classList.toggle("active", nav.dataset.view === "work" && matchSub);
+      } else {
+        nav.classList.toggle("active", nav.dataset.view === view);
+      }
     });
 
     // Lazy-load per-view data
@@ -416,19 +464,112 @@
   }
 
   /* ====================== Agency Calendar ====================== */
-  const CAL = { view: "month", cursor: new Date(), events: [], hidden: new Set(), editingId: null };
+  const CAL = { view: "month", cursor: new Date(), miniCursor: null, events: [], hidden: new Set(), editingId: null, search: "", client: "all", moreDate: null };
   const CAL_TYPE_LABEL = { payment: "Payment due", lead: "Lead follow-up", job: "Job due", package: "Package ends", manual: "My event" };
   const CAL_LINK_LABEL = { payments: "Payments", leads: "Leads", clients: "Clients" };
   const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
   const DAYS_SHORT = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+  const DAYS_TINY = ["S","M","T","W","T","F","S"];
+  const CAL_HOUR_H = 52;
 
   const calFmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const calParse = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
   const calAddDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  const calMinOf = (hhmm) => {
+    const [h, m] = String(hhmm || "").split(":").map(Number);
+    return Number.isFinite(h) ? h * 60 + (Number.isFinite(m) ? m : 0) : 9 * 60;
+  };
+  const calHourLabel = (h) => h === 0 ? "12 AM" : h < 12 ? `${h} AM` : h === 12 ? "12 PM" : `${h - 12} PM`;
+  const calFmtTime = (t) => {
+    if (!t) return "";
+    const [h, m] = String(t).split(":").map(Number);
+    if (!Number.isFinite(h)) return t;
+    const ap = h >= 12 ? "PM" : "AM";
+    const h12 = h % 12 || 12;
+    return `${h12}:${String(m || 0).padStart(2, "0")} ${ap}`;
+  };
+
+  function calClientDirectory() {
+    const map = new Map();
+    const byName = new Map();
+    const upsert = (id, name, biz) => {
+      const cleanId = String(id || "").trim();
+      const cleanName = String(name || biz || "").trim();
+      if (!cleanId && !cleanName) return;
+      const nameKey = cleanName.toLowerCase();
+      let key = cleanId || (byName.get(nameKey) || `name:${nameKey}`);
+      if (cleanId && !map.has(cleanId) && nameKey && byName.has(nameKey)) {
+        const oldKey = byName.get(nameKey);
+        if (oldKey.startsWith("name:") && map.has(oldKey)) {
+          const prev = map.get(oldKey);
+          map.delete(oldKey);
+          map.set(cleanId, { ...prev, key: cleanId, clientId: cleanId });
+        }
+      }
+      if (!map.has(key)) map.set(key, { key, clientId: cleanId, name: cleanName || cleanId, count: 0 });
+      else {
+        const cur = map.get(key);
+        if (cleanId && !cur.clientId) cur.clientId = cleanId;
+        if (cleanName && cur.name === cur.clientId) cur.name = cleanName;
+      }
+      if (nameKey && (!byName.has(nameKey) || cleanId)) byName.set(nameKey, key);
+    };
+    (state.payments || []).forEach((p) => upsert(p.clientId, p.clientName, p.businessName));
+    (state.clients || []).forEach((c) => upsert(c.clientId, c.clientName, c.businessName));
+    CAL.events.forEach((e) => upsert(e.clientId, e.clientName, ""));
+    const list = Array.from(map.values());
+    list.forEach((c) => {
+      c.count = CAL.events.filter((e) =>
+        (c.clientId && String(e.clientId || "") === c.clientId) ||
+        (!c.clientId && String(e.clientName || "").trim().toLowerCase() === c.name.toLowerCase()) ||
+        (c.name && String(e.clientName || "").trim().toLowerCase() === c.name.toLowerCase())
+      ).length;
+    });
+    return list.sort((a, b) => (b.count > 0) - (a.count > 0) || b.count - a.count || a.name.localeCompare(b.name));
+  }
+
+  function populateCalClientControls() {
+    const clients = calClientDirectory();
+    const filterSel = $("#calClientFilter");
+    if (filterSel) {
+      const keep = CAL.client || "all";
+      filterSel.innerHTML = `<option value="all">All Clients</option>` +
+        clients.map((c) => `<option value="${escapeHtml(c.key)}">${escapeHtml(c.count ? `${c.name} (${c.count})` : c.name)}</option>`).join("");
+      filterSel.value = [...filterSel.options].some((o) => o.value === keep) ? keep : "all";
+      CAL.client = filterSel.value;
+    }
+    const modalSel = $("#calClientInput");
+    if (modalSel) {
+      const keep = modalSel.value || "";
+      const withIds = clients.filter((c) => c.clientId);
+      modalSel.innerHTML = `<option value="">General event (no client)</option>` +
+        withIds.map((c) => `<option value="${escapeHtml(c.clientId)}">${escapeHtml(c.name)}</option>`).join("");
+      modalSel.value = [...modalSel.options].some((o) => o.value === keep) ? keep : "";
+    }
+  }
+
+  function calMatchesClient(e) {
+    if (!CAL.client || CAL.client === "all") return true;
+    const clients = calClientDirectory();
+    const target = clients.find((c) => c.key === CAL.client);
+    if (!target) return true;
+    if (target.clientId && String(e.clientId || "") === target.clientId) return true;
+    if (target.name && String(e.clientName || "").trim().toLowerCase() === target.name.toLowerCase()) return true;
+    return false;
+  }
+
+  function calFilteredBySearch() {
+    const q = CAL.search.trim().toLowerCase();
+    return CAL.events.filter((e) => {
+      if (!calMatchesClient(e)) return false;
+      if (!q) return true;
+      return [e.title, e.clientName, e.notes, CAL_TYPE_LABEL[e.type]].some((v) => String(v || "").toLowerCase().includes(q));
+    });
+  }
 
   function calEventsByDate() {
     const map = {};
-    CAL.events.filter((e) => !CAL.hidden.has(e.type)).forEach((e) => { (map[e.date] = map[e.date] || []).push(e); });
+    calFilteredBySearch().filter((e) => !CAL.hidden.has(e.type)).forEach((e) => { (map[e.date] = map[e.date] || []).push(e); });
     Object.values(map).forEach((list) => list.sort((a, b) => (a.allDay === b.allDay ? (a.startTime || "").localeCompare(b.startTime || "") : (a.allDay ? -1 : 1))));
     return map;
   }
@@ -436,8 +577,82 @@
   function calChip(e) {
     const today = calFmt(new Date());
     const overdue = (e.type === "payment" || e.type === "job") && e.date < today ? " overdue" : "";
-    const time = !e.allDay && e.startTime ? e.startTime + " " : "";
-    return `<div class="cal-chip cal-${e.type}${overdue}" data-evid="${escapeHtml(e.id)}" title="${escapeHtml(e.title)}">${escapeHtml(time + e.title)}</div>`;
+    const time = !e.allDay && e.startTime ? `<span class="gcal-chip-time">${escapeHtml(calFmtTime(e.startTime))}</span>` : "";
+    return `<div class="cal-chip cal-${e.type}${overdue}" data-evid="${escapeHtml(e.id)}" title="${escapeHtml(e.title)}"><span class="gcal-chip-dot"></span>${time}<span class="gcal-chip-title">${escapeHtml(e.title)}</span></div>`;
+  }
+
+  function calLayoutTimedEvents(timed) {
+    const sorted = timed.slice().sort((a, b) => calMinOf(a.startTime) - calMinOf(b.startTime));
+    const lanes = [];
+    const placed = sorted.map((ev) => {
+      const start = calMinOf(ev.startTime);
+      const rawEnd = ev.endTime ? calMinOf(ev.endTime) : start + 60;
+      const end = Math.max(start + 30, rawEnd);
+      let lane = lanes.findIndex((laneEnd) => laneEnd <= start);
+      if (lane === -1) { lane = lanes.length; lanes.push(end); }
+      else lanes[lane] = end;
+      return { ev, start, end, lane };
+    });
+    const total = Math.max(1, lanes.length);
+    return placed.map((p) => ({ ...p, total }));
+  }
+
+  function renderCalMini(byDate) {
+    const host = $("#calMini");
+    if (!host) return;
+    const mc = CAL.miniCursor || CAL.cursor;
+    const y = mc.getFullYear(), m = mc.getMonth();
+    const first = new Date(y, m, 1);
+    const start = calAddDays(first, -first.getDay());
+    const todayKey = calFmt(new Date());
+    const selKey = calFmt(CAL.cursor);
+    let cells = "";
+    for (let i = 0; i < 42; i++) {
+      const d = calAddDays(start, i);
+      const key = calFmt(d);
+      const hasEv = (byDate[key] || []).length > 0;
+      const cls = [
+        "gcal-mini-day",
+        d.getMonth() !== m ? "is-other" : "",
+        key === todayKey ? "is-today" : "",
+        key === selKey ? "is-selected" : "",
+        hasEv ? "has-events" : ""
+      ].filter(Boolean).join(" ");
+      cells += `<button type="button" class="${cls}" data-mini-date="${key}">${d.getDate()}</button>`;
+    }
+    host.innerHTML = `
+      <div class="gcal-mini-head">
+        <strong>${MONTHS[m]} ${y}</strong>
+        <div class="gcal-mini-nav">
+          <button type="button" data-mini-nav="-1" aria-label="Previous month"><i class="fa-solid fa-chevron-left"></i></button>
+          <button type="button" data-mini-nav="1" aria-label="Next month"><i class="fa-solid fa-chevron-right"></i></button>
+        </div>
+      </div>
+      <div class="gcal-mini-dows">${DAYS_TINY.map((d) => `<span>${d}</span>`).join("")}</div>
+      <div class="gcal-mini-grid">${cells}</div>`;
+  }
+
+  function renderCalSidebarMeta(byDate) {
+    const src = calFilteredBySearch();
+    Object.keys(CAL_TYPE_LABEL).forEach((type) => {
+      const el = $(`[data-cal-count="${type}"]`);
+      if (el) el.textContent = String(src.filter((e) => e.type === type).length);
+    });
+    const host = $("#calSummaryStats");
+    if (!host) return;
+    const today = calFmt(new Date());
+    const weekEnd = calFmt(calAddDays(new Date(), 7));
+    const visible = src.filter((e) => !CAL.hidden.has(e.type));
+    const todayCount = (byDate[today] || []).length;
+    const overdueCount = visible.filter((e) => (e.type === "payment" || e.type === "job") && e.date < today).length;
+    const upcomingCount = visible.filter((e) => e.date >= today && e.date <= weekEnd).length;
+    host.innerHTML = `
+      <div class="gcal-card-label">Overview</div>
+      <div class="gcal-stat-list">
+        <div class="gcal-stat-row"><span>Today</span><b>${todayCount}</b></div>
+        <div class="gcal-stat-row"><span>Next 7 days</span><b>${upcomingCount}</b></div>
+        <div class="gcal-stat-row ${overdueCount ? "is-danger" : ""}"><span>Overdue</span><b>${overdueCount}</b></div>
+      </div>`;
   }
 
   function calDayCell(date, byDate, opts = {}) {
@@ -445,9 +660,73 @@
     const list = byDate[key] || [];
     const max = opts.max || 3;
     const shown = list.slice(0, max).map(calChip).join("");
-    const more = list.length > max ? `<div class="cal-more" data-gotoday="${key}">+${list.length - max} more</div>` : "";
-    const cls = ["cal-cell", opts.other ? "other" : "", key === calFmt(new Date()) ? "today" : "", opts.week ? "week" : ""].join(" ");
-    return `<div class="${cls}" data-date="${key}"><div class="cal-daynum">${date.getDate()}</div>${shown}${more}</div>`;
+    const more = list.length > max ? `<button type="button" class="cal-more" data-more-date="${key}">+${list.length - max} more</button>` : "";
+    const isToday = key === calFmt(new Date());
+    const isFirst = date.getDate() === 1;
+    const dayLabel = isFirst ? `${MONTHS[date.getMonth()].slice(0, 3)} 1` : date.getDate();
+    const cls = ["cal-cell", opts.other ? "other" : "", isToday ? "today" : "", date.getDay() === 0 || date.getDay() === 6 ? "is-weekend" : ""].filter(Boolean).join(" ");
+    return `<div class="${cls}" data-date="${key}"><div class="cal-daynum"><span>${dayLabel}</span></div><div class="gcal-cell-events">${shown}${more}</div></div>`;
+  }
+
+  function calRenderTimeGrid(days, byDate) {
+    const todayKey = calFmt(new Date());
+    const now = new Date();
+    const nowTop = ((now.getHours() * 60 + now.getMinutes()) / 60) * CAL_HOUR_H;
+    const isDay = days.length === 1;
+
+    const headCols = days.map((d) => {
+      const key = calFmt(d);
+      const isToday = key === todayKey;
+      return `<div class="gcal-time-col-head ${isToday ? "is-today" : ""}" data-gotoday="${key}">
+        <span>${DAYS_SHORT[d.getDay()].toUpperCase()}</span>
+        <b>${d.getDate()}</b>
+      </div>`;
+    }).join("");
+
+    const allDayCols = days.map((d) => {
+      const key = calFmt(d);
+      const allDayList = (byDate[key] || []).filter((e) => e.allDay || !e.startTime);
+      return `<div class="gcal-allday-cell" data-date="${key}">${allDayList.map(calChip).join("")}</div>`;
+    }).join("");
+
+    const gutter = Array.from({ length: 24 }, (_, h) => `<div class="gcal-time-label"><span>${h === 0 ? "" : calHourLabel(h)}</span></div>`).join("");
+
+    const cols = days.map((d) => {
+      const key = calFmt(d);
+      const timed = (byDate[key] || []).filter((e) => !e.allDay && e.startTime);
+      const laid = calLayoutTimedEvents(timed);
+      const slots = Array.from({ length: 24 }, (_, h) => `<div class="gcal-hour-slot" data-slot-date="${key}" data-slot-hour="${h}"></div>`).join("");
+      const evBlocks = laid.map(({ ev, start, end, lane, total }) => {
+        const top = (start / 60) * CAL_HOUR_H;
+        const height = Math.max(24, ((end - start) / 60) * CAL_HOUR_H - 2);
+        const leftPct = (lane / total) * 100;
+        const widthPct = 100 / total;
+        const overdue = (ev.type === "payment" || ev.type === "job") && ev.date < todayKey ? " overdue" : "";
+        return `<div class="gcal-timed-ev cal-${ev.type}${overdue}" data-evid="${escapeHtml(ev.id)}" style="top:${top}px;height:${height}px;left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px)" title="${escapeHtml(ev.title)}">
+          <b>${escapeHtml(ev.title)}</b>
+          <span>${escapeHtml(calFmtTime(ev.startTime))}${ev.endTime ? " – " + escapeHtml(calFmtTime(ev.endTime)) : ""}</span>
+        </div>`;
+      }).join("");
+      const nowLine = key === todayKey ? `<div class="gcal-now-line" style="top:${nowTop}px"><i></i></div>` : "";
+      return `<div class="gcal-time-col" data-col-date="${key}">${slots}${evBlocks}${nowLine}</div>`;
+    }).join("");
+
+    return `<div class="gcal-time-wrap ${isDay ? "is-day" : "is-week"}">
+      <div class="gcal-time-head" style="--cal-cols:${days.length}">
+        <div class="gcal-time-tz">IST</div>
+        ${headCols}
+      </div>
+      <div class="gcal-allday-row" style="--cal-cols:${days.length}">
+        <div class="gcal-allday-lbl">All-day</div>
+        ${allDayCols}
+      </div>
+      <div class="gcal-time-scroll" id="calTimeScroll">
+        <div class="gcal-time-body" style="--cal-cols:${days.length};height:${24 * CAL_HOUR_H}px">
+          <div class="gcal-time-gutter">${gutter}</div>
+          ${cols}
+        </div>
+      </div>
+    </div>`;
   }
 
   function calTitleText() {
@@ -455,18 +734,23 @@
     if (CAL.view === "month") return `${MONTHS[c.getMonth()]} ${c.getFullYear()}`;
     if (CAL.view === "week") {
       const s = calAddDays(c, -c.getDay()), e = calAddDays(s, 6);
+      if (s.getMonth() === e.getMonth()) return `${MONTHS[s.getMonth()]} ${s.getDate()} – ${e.getDate()}, ${e.getFullYear()}`;
       return `${MONTHS[s.getMonth()].slice(0, 3)} ${s.getDate()} – ${MONTHS[e.getMonth()].slice(0, 3)} ${e.getDate()}, ${e.getFullYear()}`;
     }
     if (CAL.view === "day") return `${DAYS_SHORT[c.getDay()]}, ${c.getDate()} ${MONTHS[c.getMonth()]} ${c.getFullYear()}`;
-    return "Upcoming (next 60 days)";
+    return "Upcoming Schedule (60 days)";
   }
 
   function drawCalendar() {
     $("#calTitle").textContent = calTitleText();
     $$("#calViews button").forEach((b) => b.classList.toggle("active", b.dataset.calview === CAL.view));
     const byDate = calEventsByDate();
+    renderCalMini(byDate);
+    renderCalSidebarMeta(byDate);
+
     const body = $("#calBody");
     const c = CAL.cursor;
+    const todayKey = calFmt(new Date());
     let html = "";
 
     if (CAL.view === "month") {
@@ -478,27 +762,60 @@
         html += calDayCell(d, byDate, { other: d.getMonth() !== c.getMonth() });
       }
       html += "</div>";
+      if (CAL.moreDate) {
+        const mDate = calParse(CAL.moreDate);
+        const list = byDate[CAL.moreDate] || [];
+        html += `<div class="gcal-more-pop" id="calMorePop">
+          <div class="gcal-more-head">
+            <div><small>${DAYS_SHORT[mDate.getDay()].toUpperCase()}</small><strong>${mDate.getDate()} ${MONTHS[mDate.getMonth()]}</strong></div>
+            <div class="gcal-more-actions">
+              ${canAction("calendar", "create") ? `<button type="button" class="btn btn-outline btn-sm" data-add-date="${CAL.moreDate}"><i class="fa-solid fa-plus"></i> Add</button>` : ""}
+              <button type="button" class="icon-btn" id="calMoreClose" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+          </div>
+          <div class="gcal-more-list">${list.length ? list.map(calChip).join("") : `<p class="muted">No events.</p>`}</div>
+        </div>`;
+      }
     } else if (CAL.view === "week") {
       const start = calAddDays(c, -c.getDay());
-      html = `<div class="cal-grid">${DAYS_SHORT.map((d) => `<div class="cal-dow">${d}</div>`).join("")}`;
-      for (let i = 0; i < 7; i++) html += calDayCell(calAddDays(start, i), byDate, { week: true, max: 12 });
-      html += "</div>";
+      const days = Array.from({ length: 7 }, (_, i) => calAddDays(start, i));
+      html = calRenderTimeGrid(days, byDate);
     } else if (CAL.view === "day") {
-      const list = byDate[calFmt(c)] || [];
-      html = list.length
-        ? `<div class="cal-agenda-list" style="padding:8px;">${list.map(calChip).join("")}</div>`
-        : `<div class="cal-empty">Aa divas ma kai nathi. ${canAction("calendar","create") ? '<a href="#" id="calEmptyAdd">Event add karo</a>' : ""}</div>`;
+      html = calRenderTimeGrid([new Date(c.getFullYear(), c.getMonth(), c.getDate())], byDate);
     } else {
       let any = false;
+      const tomorrowKey = calFmt(calAddDays(new Date(), 1));
+      html = `<div class="gcal-agenda-wrap">`;
       for (let i = 0; i < 60; i++) {
-        const d = calAddDays(c, i), list = byDate[calFmt(d)] || [];
+        const d = calAddDays(c, i), key = calFmt(d), list = byDate[key] || [];
         if (!list.length) continue;
         any = true;
-        html += `<div class="cal-agenda-day"><div class="cal-agenda-date"><b>${d.getDate()}</b><span>${DAYS_SHORT[d.getDay()]}, ${MONTHS[d.getMonth()].slice(0, 3)}</span></div><div class="cal-agenda-list">${list.map(calChip).join("")}</div></div>`;
+        const tag = key === todayKey ? `<span class="gcal-today-tag">Today</span>` : key === tomorrowKey ? `<span class="gcal-tomorrow-tag">Tomorrow</span>` : "";
+        html += `<div class="cal-agenda-day ${key === todayKey ? "is-today" : ""}">
+          <div class="cal-agenda-date" data-gotoday="${key}">
+            <b>${d.getDate()}</b>
+            <span>${MONTHS[d.getMonth()].slice(0, 3)}, ${DAYS_SHORT[d.getDay()]}</span>
+          </div>
+          <div class="cal-agenda-list">
+            ${tag}
+            ${list.map((ev) => {
+              const tLabel = ev.allDay || !ev.startTime ? "All day" : `${calFmtTime(ev.startTime)}${ev.endTime ? " – " + calFmtTime(ev.endTime) : ""}`;
+              return `<div class="gcal-agenda-row" data-evid="${escapeHtml(ev.id)}">
+                <span class="gcal-agenda-dot cal-${ev.type}"></span>
+                <span class="gcal-agenda-time">${escapeHtml(tLabel)}</span>
+                <span class="gcal-agenda-title">${escapeHtml(ev.title)}</span>
+                <span class="gcal-agenda-type">${escapeHtml(CAL_TYPE_LABEL[ev.type] || ev.type)}</span>
+              </div>`;
+            }).join("")}
+          </div>
+        </div>`;
       }
-      if (!any) html = `<div class="cal-empty">Aavta 60 divas ma koi event nathi.</div>`;
+      html += `</div>`;
+      if (!any) html = `<div class="cal-empty"><i class="fa-regular fa-calendar"></i><p>No upcoming events in the next 60 days.</p>${canAction("calendar", "create") ? `<button type="button" class="btn btn-primary btn-sm" id="calEmptyAdd"><i class="fa-solid fa-plus"></i> Create Event</button>` : ""}</div>`;
     }
     body.innerHTML = html;
+    const scroller = $("#calTimeScroll");
+    if (scroller) scroller.scrollTop = 8 * CAL_HOUR_H - 16;
   }
 
   async function renderCalendarView() {
@@ -508,22 +825,28 @@
     } catch (err) {
       showToast("Calendar load na thayu: " + err.message, "error");
     }
+    populateCalClientControls();
     drawCalendar();
   }
 
-  function openCalEventModal(ev = null, dateStr = "") {
+  function openCalEventModal(ev = null, dateStr = "", startTime = "", endTime = "") {
+    populateCalClientControls();
     CAL.editingId = ev ? ev.id : null;
     $("#calEventModalTitle").textContent = ev ? "Edit Event" : "Add Event";
     $("#calTitleInput").value = ev ? ev.title : "";
+    if ($("#calClientInput")) {
+      const fallbackClient = CAL.client && CAL.client !== "all" && !CAL.client.startsWith("name:") ? CAL.client : "";
+      $("#calClientInput").value = ev ? (ev.clientId || "") : fallbackClient;
+    }
     $("#calDateInput").value = ev ? ev.date : (dateStr || calFmt(CAL.cursor));
-    $("#calAllDayInput").checked = ev ? !!ev.allDay : true;
-    $("#calStartInput").value = ev ? ev.startTime || "" : "";
-    $("#calEndInput").value = ev ? ev.endTime || "" : "";
+    $("#calAllDayInput").checked = ev ? !!ev.allDay : !startTime;
+    $("#calStartInput").value = ev ? ev.startTime || "" : startTime;
+    $("#calEndInput").value = ev ? ev.endTime || "" : endTime;
     $("#calNotesInput").value = ev ? ev.notes || "" : "";
     const canSave = ev ? canAction("calendar","edit") : canAction("calendar","create");
     $("#calEventDeleteBtn").hidden = !ev || !canAction("calendar","delete");
-    [$("#calTitleInput"), $("#calDateInput"), $("#calAllDayInput"), $("#calStartInput"), $("#calEndInput"), $("#calNotesInput")].forEach(el => { if (el) el.disabled = !canSave; });
-    $("#calEventForm button[type=submit]").textContent = canSave ? "Save Event" : "Close";
+    [$("#calTitleInput"), $("#calClientInput"), $("#calDateInput"), $("#calAllDayInput"), $("#calStartInput"), $("#calEndInput"), $("#calNotesInput")].forEach(el => { if (el) el.disabled = !canSave; });
+    $("#calEventForm button[type=submit]").innerHTML = canSave ? `<i class="fa-solid fa-check"></i> Save Event` : "Close";
     syncCalAllDay();
     $("#calEventOverlay").hidden = false;
     $("#calTitleInput").focus();
@@ -537,26 +860,34 @@
 
   function openCalDetail(ev) {
     $("#calDetailTitle").textContent = ev.title;
+    const timeVal = ev.allDay || !ev.startTime ? "All day" : `${calFmtTime(ev.startTime)}${ev.endTime ? " – " + calFmtTime(ev.endTime) : ""}`;
     const rows = [
-      ["Type", CAL_TYPE_LABEL[ev.type] || ev.type],
-      ["Date", ev.date],
-      ev.clientName ? ["Client", ev.clientName + (ev.clientId ? ` (${ev.clientId})` : "")] : null,
-      ev.notes ? ["Notes", ev.notes] : null
+      ["Type", `<span class="cal-chip cal-${ev.type}" style="display:inline-flex">${escapeHtml(CAL_TYPE_LABEL[ev.type] || ev.type)}</span>`, true],
+      ["Date", fmtDate(ev.date), false],
+      ["Time", timeVal, false],
+      ev.clientName ? ["Client", ev.clientName + (ev.clientId ? ` (${ev.clientId})` : ""), false] : null,
+      ev.notes ? ["Notes", ev.notes, false] : null
     ].filter(Boolean);
     $("#calDetailBody").innerHTML =
-      rows.map(([k, v]) => `<div class="cal-detail-row"><b>${k}</b><span>${escapeHtml(v)}</span></div>`).join("") +
-      `<div class="modal-footer"><button type="button" class="btn btn-primary" id="calDetailOpen">Open ${CAL_LINK_LABEL[ev.link] || ""}</button></div>`;
+      rows.map(([k, v, raw]) => `<div class="cal-detail-row"><b>${k}</b><span>${raw ? v : escapeHtml(v)}</span></div>`).join("") +
+      `<div class="modal-footer"><button type="button" class="btn btn-primary" id="calDetailOpen">Open ${CAL_LINK_LABEL[ev.link] || (String(ev.link || "").startsWith("work/") ? "Work Detail" : "View")}</button></div>`;
     $("#calDetailOpen").onclick = () => {
       $("#calDetailOverlay").hidden = true;
       window.location.hash = ev.link;
-      setActiveView(ev.link);
+      const [v, a] = String(ev.link || "dashboard").split("/");
+      setActiveView(v, a ? decodeURIComponent(a) : "");
     };
     $("#calDetailOverlay").hidden = false;
   }
 
   function initCalendar() {
     $("#calAddBtn")?.addEventListener("click", () => openCalEventModal(null));
-    $("#calTodayBtn")?.addEventListener("click", () => { CAL.cursor = new Date(); drawCalendar(); });
+    $("#calTodayBtn")?.addEventListener("click", () => {
+      CAL.cursor = new Date();
+      CAL.miniCursor = new Date(CAL.cursor.getFullYear(), CAL.cursor.getMonth(), 1);
+      CAL.moreDate = null;
+      drawCalendar();
+    });
     const step = (dir) => {
       const c = new Date(CAL.cursor);
       if (CAL.view === "month") c.setMonth(c.getMonth() + dir, 1);
@@ -564,11 +895,43 @@
       else if (CAL.view === "day") c.setDate(c.getDate() + dir);
       else c.setDate(c.getDate() + 30 * dir);
       CAL.cursor = c;
+      CAL.miniCursor = new Date(c.getFullYear(), c.getMonth(), 1);
+      CAL.moreDate = null;
       drawCalendar();
     };
     $("#calPrevBtn")?.addEventListener("click", () => step(-1));
     $("#calNextBtn")?.addEventListener("click", () => step(1));
-    $$("#calViews button").forEach((b) => b.addEventListener("click", () => { CAL.view = b.dataset.calview; drawCalendar(); }));
+    $$("#calViews button").forEach((b) => b.addEventListener("click", () => {
+      CAL.view = b.dataset.calview;
+      CAL.moreDate = null;
+      drawCalendar();
+    }));
+    $("#calClientFilter")?.addEventListener("change", (e) => {
+      CAL.client = e.target.value || "all";
+      CAL.moreDate = null;
+      drawCalendar();
+    });
+    $("#calSearchInput")?.addEventListener("input", (e) => {
+      CAL.search = e.target.value;
+      CAL.moreDate = null;
+      drawCalendar();
+    });
+    $("#calMini")?.addEventListener("click", (e) => {
+      const nav = e.target.closest("[data-mini-nav]");
+      if (nav) {
+        const base = CAL.miniCursor || new Date(CAL.cursor.getFullYear(), CAL.cursor.getMonth(), 1);
+        CAL.miniCursor = new Date(base.getFullYear(), base.getMonth() + Number(nav.dataset.miniNav), 1);
+        renderCalMini(calEventsByDate());
+        return;
+      }
+      const dBtn = e.target.closest("[data-mini-date]");
+      if (dBtn) {
+        CAL.cursor = calParse(dBtn.dataset.miniDate);
+        CAL.miniCursor = new Date(CAL.cursor.getFullYear(), CAL.cursor.getMonth(), 1);
+        CAL.moreDate = null;
+        drawCalendar();
+      }
+    });
     $$("#calLegend .cal-leg").forEach((b) => b.addEventListener("click", () => {
       const t = b.dataset.type;
       CAL.hidden.has(t) ? CAL.hidden.delete(t) : CAL.hidden.add(t);
@@ -577,6 +940,15 @@
     }));
 
     $("#calBody")?.addEventListener("click", (e) => {
+      if (e.target.closest("#calMoreClose")) { CAL.moreDate = null; drawCalendar(); return; }
+      const addDateBtn = e.target.closest("[data-add-date]");
+      if (addDateBtn && canAction("calendar", "create")) {
+        const d = addDateBtn.dataset.addDate;
+        CAL.moreDate = null;
+        drawCalendar();
+        openCalEventModal(null, d);
+        return;
+      }
       const chip = e.target.closest("[data-evid]");
       if (chip) {
         const ev = CAL.events.find((x) => x.id === chip.dataset.evid);
@@ -584,9 +956,21 @@
         ev.source === "manual" && (canAction("calendar","edit") || canAction("calendar","delete")) ? openCalEventModal(ev) : openCalDetail(ev);
         return;
       }
-      const more = e.target.closest("[data-gotoday]");
-      if (more) { CAL.cursor = calParse(more.dataset.gotoday); CAL.view = "day"; drawCalendar(); return; }
-      if (e.target.id === "calEmptyAdd") { e.preventDefault(); openCalEventModal(null, calFmt(CAL.cursor)); return; }
+      const more = e.target.closest("[data-more-date]");
+      if (more) { CAL.moreDate = more.dataset.moreDate; drawCalendar(); return; }
+      const goDay = e.target.closest("[data-gotoday]");
+      if (goDay) { CAL.cursor = calParse(goDay.dataset.gotoday); CAL.view = "day"; CAL.moreDate = null; drawCalendar(); return; }
+      if (e.target.closest("#calEmptyAdd")) { e.preventDefault(); openCalEventModal(null, calFmt(CAL.cursor)); return; }
+      const slot = e.target.closest("[data-slot-date]");
+      if (slot && canAction("calendar", "create")) {
+        const h = Number(slot.dataset.slotHour);
+        const startT = `${String(h).padStart(2, "0")}:00`;
+        const endT = `${String(Math.min(23, h + 1)).padStart(2, "0")}:00`;
+        openCalEventModal(null, slot.dataset.slotDate, startT, endT);
+        return;
+      }
+      if (e.target.closest("#calMorePop")) return;
+      if (CAL.moreDate) { CAL.moreDate = null; drawCalendar(); return; }
       const cell = e.target.closest("[data-date]");
       if (cell && canAction("calendar","create")) openCalEventModal(null, cell.dataset.date);
     });
@@ -602,6 +986,7 @@
       if (!canSave) { closeCalEventModal(); return; }
       const payload = {
         title: $("#calTitleInput").value.trim(),
+        clientId: $("#calClientInput")?.value || "",
         date: $("#calDateInput").value,
         allDay: $("#calAllDayInput").checked,
         startTime: $("#calStartInput").value,
@@ -1657,14 +2042,21 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
           <span class="muted"><i class="fa-regular fa-calendar"></i> ${fmtDate(j.startDate)} → ${j.dueDate ? fmtDate(j.dueDate) : "—"}</span>
           <span class="badge ${pkgStatusClass(j.status)}">${escapeHtml(j.status)}</span>
           <span class="badge ${pkgStatusClass(j.paymentStatus)}">${escapeHtml(j.paymentStatus)}</span>
+          ${j.workId ? `<button class="btn btn-ghost btn-sm open-job-work-btn" data-work-id="${escapeHtml(j.workId)}" title="Open in Work Detail"><i class="fa-solid fa-up-right-from-square"></i> Work</button>` : ""}
           <button class="icon-btn-sm edit-job-btn"><i class="fa-solid fa-pen"></i></button>
           <button class="icon-btn-sm delete-job-btn"><i class="fa-solid fa-trash"></i></button>
         </div>
       </div>`).join("");
 
+    $$(".open-job-work-btn", container).forEach((btn) => btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeClientDrawer();
+      window.location.hash = `work/${btn.dataset.workId}`;
+      setActiveView("work", btn.dataset.workId);
+    }));
     $$(".mini-project-row", container).forEach((row) => {
       row.addEventListener("click", (e) => {
-        if (e.target.closest(".edit-job-btn") || e.target.closest(".delete-job-btn")) return;
+        if (e.target.closest(".edit-job-btn") || e.target.closest(".delete-job-btn") || e.target.closest(".open-job-work-btn")) return;
         const job = state.oneTimeJobs.find((x) => x.id === row.dataset.id);
         openOneTimeJobModal(job);
       });
@@ -4710,18 +5102,72 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   async function smSavePerformance(){const c=state.socialDashboard?.cycle;if(!c)return;const d={};["reach","impressions","messages","leads","profileVisits","engagements"].forEach(k=>d[k]=Number($("#perf_"+k)?.value)||0);await Api.updateSMPerformance(c.id,d);state.socialDashboard=await Api.getSMDashboard(state.socialPackageId,state.socialMonth);renderSocialPackageDashboard();showToast("Performance updated","success");}
   async function smAddCycle(){const d=prompt("Month (YYYY-MM)");if(!d)return;const p=state.socialDashboard?.package||{};try{await Api.createSMCycle(p.id,{monthKey:d,targets:p.platforms?.reduce((a,x)=>({posts:a.posts+Number(x.posts)||0,reels:a.reels+Number(x.reels)||0,stories:a.stories+Number(x.stories)||0,shoots:0}),{posts:0,reels:0,stories:0,shoots:0})||{posts:0,reels:0,stories:0,shoots:0},clientAdBudget:0,agencyAdFee:0});state.socialMonth=d;state.socialDashboard=await Api.getSMDashboard(p.id,d);renderSocialPackageDashboard();showToast("Monthly cycle created","success");}catch(e){showToast(e.message,"error");}}
 
-  async function renderWorkView(arg="") {
+  const WE_ENGINE_TABS = new Set(["dashboard", "all", "package", "single", "internal", "mine", "workload", "kanban", "reports"]);
+  const WE_LEGACY_TABS = new Set(["production", "social", "shoots", "designs", "festival"]);
+
+  async function renderWorkView(arg = "") {
     if (!can("work")) return;
-    if (arg && WORK_TAB_LABELS[arg]) state.workTab = arg;
-    $$(".work-tab").forEach(b=>b.classList.toggle("active", b.dataset.worktab===state.workTab));
-    const view=$("#view-work"); view?.classList.toggle("social-mode", state.workTab==="social");
-    if(state.workTab!=="social"){ const head=view?.querySelector(".page-head"); if(head){head.querySelector("h1").textContent="Work";head.querySelector("p").textContent="Content Production · Social Media · Shoots · Designs · Festival Orders";} $("#workTabs")?.classList.remove("social-hidden"); const addBtn=$("#workAddBtn"); if(addBtn) addBtn.innerHTML='<i class="fa-solid fa-plus"></i> Add Work'; }
+    if (/^(WRK|PKW|INT)-/i.test(arg)) {
+      $("#workHubPage").hidden = true;
+      $("#workDetailPage").hidden = false;
+      await renderWorkDetailPage(arg);
+      return;
+    }
+    $("#workDetailPage").hidden = true;
+    $("#workHubPage").hidden = false;
+
+    const chosen = arg || (state.workTab && (WE_ENGINE_TABS.has(state.workTab) || WE_LEGACY_TABS.has(state.workTab)) ? state.workTab : "dashboard");
+    state.workTab = chosen;
+    $$(".work-tab").forEach((b) => b.classList.toggle("active", b.dataset.worktab === state.workTab));
+
+    const isLegacy = WE_LEGACY_TABS.has(state.workTab);
+    $("#workEngineContainer").hidden = isLegacy;
+    $("#workLegacyContainer").hidden = !isLegacy;
+    $("#workAddSingleBtn").hidden = isLegacy || !canAction("work", "create");
+    $("#workAddInternalBtn").hidden = isLegacy || !canAction("work", "create");
+    $("#workAddBtn").hidden = !isLegacy;
+
+    if (!isLegacy) {
+      $("#workViewTitle").textContent = ({
+        dashboard: "Work Dashboard", all: "All Work", package: "Package Work & Deliverables",
+        single: "Single / One-Time Work", internal: "Internal / Agency Work",
+        mine: "My Work", workload: "Team Workload", kanban: "Work Kanban Board", reports: "Work Reports"
+      })[state.workTab] || "Work Hub";
+      $("#workViewSubtitle").textContent = "Package Work · Single / One-Time Work · Internal Agency Work";
+      await renderWorkEngineView(state.workTab);
+      return;
+    }
+
+    const view = $("#view-work");
+    view?.classList.toggle("social-mode", state.workTab === "social");
+    if (state.workTab !== "social") {
+      $("#workViewTitle").textContent = "Work";
+      $("#workViewSubtitle").textContent = "Content Production · Social Media · Shoots · Designs · Festival Orders";
+      $("#workTabs")?.classList.remove("social-hidden");
+      const addBtn = $("#workAddBtn");
+      if (addBtn) addBtn.innerHTML = '<i class="fa-solid fa-plus"></i> Add Work';
+    }
     festPrepareToolbar();
-    try { if(state.workTab==="social"){ await renderSocialManagement(); return; } state.workSummary = await Api.getWorkSummary(); renderWorkSummary(); await loadWorkRows(); } catch(e){ showToast("Work load na thayu: "+e.message,"error"); }
+    try {
+      if (state.workTab === "social") { await renderSocialManagement(); return; }
+      state.workSummary = await Api.getWorkSummary();
+      renderWorkSummary();
+      await loadWorkRows();
+    } catch (e) { showToast("Work load na thayu: " + e.message, "error"); }
   }
-  function renderWorkSummary(){ if(state.workTab==="festival") return; const s=state.workSummary||{}; const cards=[
-    ["Content Production",s.production?.active||0,`${s.production?.completed||0} completed`],["Shoots",s.shoots?.planned||0,`${s.shoots?.completed||0} completed`],["Social Media",s.social?.pending||0,`${s.social?.published||0} published`],["Festival Orders",s.festival?.pending||0,`${s.festival?.completed||0} completed`]
-  ]; $("#workSummary").innerHTML=cards.map(x=>`<div class="work-summary-card"><div class="lbl">${escW(x[0])}</div><div class="num">${x[1]}</div><div class="work-sub">${escW(x[2])}</div></div>`).join(""); }
+  function renderWorkSummary() {
+    if (state.workTab === "festival") return;
+    const target = $("#workLegacySummary") || $("#workSummary");
+    if (!target) return;
+    const s = state.workSummary || {};
+    const cards = [
+      ["Content Production", s.production?.active || 0, `${s.production?.completed || 0} completed`],
+      ["Shoots", s.shoots?.planned || 0, `${s.shoots?.completed || 0} completed`],
+      ["Social Media", s.social?.pending || 0, `${s.social?.published || 0} published`],
+      ["Festival Orders", s.festival?.pending || 0, `${s.festival?.completed || 0} completed`]
+    ];
+    target.innerHTML = cards.map((x) => `<div class="work-summary-card"><div class="lbl">${escW(x[0])}</div><div class="num">${x[1]}</div><div class="work-sub">${escW(x[2])}</div></div>`).join("");
+  }
   async function loadWorkRows(){
     const q=encodeURIComponent($("#workSearch")?.value||"");
     if(state.workTab==="production") state.workRows=await Api.getProduction(`search=${q}&stage=${encodeURIComponent($("#workStageFilter")?.value||"all")}`);
@@ -4930,6 +5376,968 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     $("#workRefreshBtn")?.addEventListener("click",()=>renderWorkView()); $("#workSearch")?.addEventListener("input",debounce(()=>loadWorkRows(),300)); $("#workStageFilter")?.addEventListener("change",()=>loadWorkRows());
     $("#workAddBtn")?.addEventListener("click",()=>{if(state.workTab==="social"){openManagementPackageModal(null);}else openWorkModal(state.workTab);}); $("#closeWorkModal")?.addEventListener("click",closeWorkModal); $("#cancelWorkModal")?.addEventListener("click",closeWorkModal); $("#workModalOverlay")?.addEventListener("click",e=>{if(e.target.id==="workModalOverlay")closeWorkModal();}); $("#workForm")?.addEventListener("submit",submitWorkForm);
     $("#workList")?.addEventListener("click",e=>{const b=e.target.closest("[data-work-action]");if(b)workAction(b.dataset.workAction,b.dataset.id);});
+    initWorkEngineUI();
+  }
+
+  /* ================================================================== */
+  /* Unified Work Management Engine UI                                  */
+  /* Dashboard · Categories · Kanban · Team Workload · Detail · Reports */
+  /* ================================================================== */
+  const WE = {
+    meta: null,
+    items: [],
+    dashboard: null,
+    deliverables: [],
+    workload: [],
+    reports: null,
+    detail: null,
+    detailTab: "overview",
+    pendingFiles: [],
+    filters: { search: "", category: "all", client: "all", assignee: "all", status: "all", priority: "all", from: "", to: "" }
+  };
+
+  const WE_STAGES = [
+    "Brief Received", "Assigned", "Designing / Editing", "Internal Review",
+    "Client Review", "Revision", "Approved", "Delivered"
+  ];
+  const WE_CAT_LABEL = { package: "Package Work", single: "Single Work", internal: "Internal Work" };
+
+  function weStageClass(stage) {
+    const map = {
+      "Brief Received": "we-st-brief",
+      "Assigned": "we-st-assigned",
+      "Designing / Editing": "we-st-progress",
+      "Internal Review": "we-st-review",
+      "Client Review": "we-st-client",
+      "Revision": "we-st-revision",
+      "Approved": "we-st-approved",
+      "Delivered": "we-st-delivered"
+    };
+    return map[stage] || "we-st-brief";
+  }
+
+  function wePriClass(p) {
+    return ({ Urgent: "we-pri-urgent", High: "we-pri-high", Medium: "we-pri-med", Low: "we-pri-low" })[p] || "we-pri-med";
+  }
+
+  function weOpenDetail(workId) {
+    if (!workId) return;
+    window.location.hash = `work/${workId}`;
+    setActiveView("work", workId);
+  }
+
+  async function weEnsureMeta() {
+    if (!WE.meta) WE.meta = await Api.workEngineMeta();
+    const cf = $("#weClientFilter");
+    if (cf) {
+      const keep = WE.filters.client || "all";
+      cf.innerHTML = `<option value="all">All Clients</option>` + (WE.meta.clients || []).map((c) => `<option value="${escapeHtml(c.clientKey)}">${escapeHtml(c.clientName)}</option>`).join("");
+      cf.value = keep;
+    }
+    const af = $("#weAssigneeFilter");
+    if (af) {
+      const keep = WE.filters.assignee || "all";
+      af.innerHTML = `<option value="all">All Members</option>` + (WE.meta.members || []).map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(m.role)})</option>`).join("");
+      af.value = keep;
+    }
+    return WE.meta;
+  }
+
+  function weCurrentParams(tab) {
+    const f = WE.filters;
+    const p = {
+      search: f.search,
+      client: f.client,
+      assignee: f.assignee,
+      status: f.status,
+      priority: f.priority,
+      from: f.from,
+      to: f.to
+    };
+    if (tab === "package" || tab === "single" || tab === "internal") p.category = tab;
+    else p.category = f.category;
+    if (tab === "mine") p.mine = "1";
+    return p;
+  }
+
+  function weSyncFilterControls(tab) {
+    const showFilters = ["all", "package", "single", "internal", "mine", "kanban"].includes(tab);
+    $("#workEngineFilterCard").hidden = !showFilters;
+    const catWrap = $("#weCategoryFilter");
+    if (catWrap) {
+      const locked = ["package", "single", "internal"].includes(tab);
+      catWrap.value = locked ? tab : (WE.filters.category || "all");
+      catWrap.disabled = locked;
+    }
+  }
+
+  async function renderWorkEngineView(tab) {
+    const sumEl = $("#workSummary");
+    const bodyEl = $("#workEngineBody");
+    if (!bodyEl) return;
+    weSyncFilterControls(tab);
+    bodyEl.innerHTML = `<div class="we-loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading ${escapeHtml(tab)}…</div>`;
+    try {
+      await weEnsureMeta();
+      if (tab === "dashboard") {
+        WE.dashboard = await Api.workEngineDashboard();
+        renderWeDashboard(sumEl, bodyEl);
+      } else if (tab === "package") {
+        const [items, deliverables, pkgs] = await Promise.all([
+          Api.workEngineItems(weCurrentParams(tab)),
+          Api.workEngineDeliverables(),
+          can("clients") ? Api.getPackages().catch(() => []) : Promise.resolve([])
+        ]);
+        WE.items = items;
+        WE.deliverables = deliverables;
+        renderWePackageView(sumEl, bodyEl, pkgs);
+      } else if (tab === "workload") {
+        WE.workload = await Api.workEngineTeamWorkload();
+        renderWeTeamWorkload(sumEl, bodyEl);
+      } else if (tab === "kanban") {
+        WE.items = await Api.workEngineItems(weCurrentParams(tab));
+        renderWeKanban(sumEl, bodyEl);
+      } else if (tab === "reports") {
+        WE.reports = await Api.workEngineReports();
+        renderWeReports(sumEl, bodyEl);
+      } else {
+        WE.items = await Api.workEngineItems(weCurrentParams(tab));
+        renderWeListTable(sumEl, bodyEl, tab);
+      }
+    } catch (e) {
+      bodyEl.innerHTML = `<div class="work-empty"><i class="fa-solid fa-triangle-exclamation"></i><p>${escapeHtml(e.message)}</p></div>`;
+    }
+  }
+
+  function weSummaryCardsHtml(cards) {
+    return cards.map(([label, value, sub, filterSt, tone]) =>
+      `<button type="button" class="work-summary-card we-kpi ${tone || ""}" ${filterSt ? `data-we-jump-status="${escapeHtml(filterSt)}"` : ""}>
+        <div class="lbl">${escapeHtml(label)}</div>
+        <div class="num">${Number(value) || 0}</div>
+        <div class="work-sub">${escapeHtml(sub || "")}</div>
+      </button>`).join("");
+  }
+
+  function weMiniWorkRow(w) {
+    const due = w.dueDate ? fmtDate(w.dueDate) : "No due date";
+    const client = w.clientName || (w.category === "internal" ? "Internal Agency" : "—");
+    return `<div class="we-mini-row" data-we-open="${escapeHtml(w.id)}">
+      <div class="we-mini-main">
+        <div class="we-mini-title"><span class="we-id-tag">${escapeHtml(w.id)}</span> <b>${escapeHtml(w.title)}</b></div>
+        <div class="work-sub">${escapeHtml(client)} · ${escapeHtml(w.workType || WE_CAT_LABEL[w.category])}</div>
+      </div>
+      <div class="we-mini-meta">
+        <span class="we-badge ${weStageClass(w.status)}">${escapeHtml(w.status)}</span>
+        <span class="we-due ${w.overdue ? "late" : ""}">${escapeHtml(due)}</span>
+      </div>
+    </div>`;
+  }
+
+  function renderWeDashboard(sumEl, bodyEl) {
+    const d = WE.dashboard || {};
+    const s = d.summary || {};
+    const c = d.categoryStats || {};
+    sumEl.innerHTML = weSummaryCardsHtml([
+      ["Total Work", s.total, "All active & completed", "all", ""],
+      ["Pending", s.pending, "Brief Received / Assigned", "Brief Received", ""],
+      ["In Progress", s.inProgress, "Designing / Editing", "Designing / Editing", "teal"],
+      ["Internal Review", s.internalReview, "Team QA pending", "Internal Review", "amber"],
+      ["Client Review", s.clientReview, "Awaiting client", "Client Review", "blue"],
+      ["Revision", s.revision, "Changes requested", "Revision", "purple"],
+      ["Delivered", s.delivered, "Completed & delivered", "Delivered", "green"],
+      ["Overdue", s.overdue, "Past due deadline", "overdue", "red"]
+    ]);
+
+    const catCards = [
+      ["package", "Package Work", "fa-boxes-stacked", "Monthly posts, reels, stories, festival deliverables"],
+      ["single", "Single / One-Time Work", "fa-wand-magic-sparkles", "Posts, carousels, reels, logos, thumbnails & edits"],
+      ["internal", "Internal / Agency Work", "fa-building-user", "Agency branding, website, portfolio, SOPs & training"]
+    ].map(([key, title, icon, desc]) => {
+      const st = c[key] || { total: 0, active: 0, delivered: 0, overdue: 0 };
+      return `<div class="card we-cat-card" data-we-jump-tab="${key}">
+        <div class="we-cat-top">
+          <div class="we-cat-ico"><i class="fa-solid ${icon}"></i></div>
+          <div><h3>${escapeHtml(title)}</h3><p>${escapeHtml(desc)}</p></div>
+        </div>
+        <div class="we-cat-metrics">
+          <span><b>${st.total}</b> Total</span>
+          <span><b>${st.active}</b> Active</span>
+          <span><b>${st.delivered}</b> Delivered</span>
+          <span class="${st.overdue ? "text-red" : ""}"><b>${st.overdue}</b> Overdue</span>
+        </div>
+      </div>`;
+    }).join("");
+
+    const panel = (title, items, emptyMsg, extraAction = "") => `
+      <div class="card we-dash-panel">
+        <div class="we-panel-head"><h3>${escapeHtml(title)}</h3>${extraAction}</div>
+        <div class="we-mini-list">${items.length ? items.map(weMiniWorkRow).join("") : `<div class="we-panel-empty">${escapeHtml(emptyMsg)}</div>`}</div>
+      </div>`;
+
+    const actHtml = (d.recentActivity || []).length
+      ? (d.recentActivity || []).map((a) => `
+        <div class="we-act-row" data-we-open="${escapeHtml(a.workId)}">
+          <div class="we-act-dot"></div>
+          <div>
+            <div><b>${escapeHtml(a.actorName || "System")}</b> — ${escapeHtml(a.summary)}</div>
+            <small class="muted">${escapeHtml(a.workTitle || a.workId)} · ${fmtDateTime(a.createdAt)}</small>
+          </div>
+        </div>`).join("")
+      : `<div class="we-panel-empty">No work activity recorded yet.</div>`;
+
+    bodyEl.innerHTML = `
+      <div class="we-cat-grid">${catCards}</div>
+      <div class="we-dash-grid">
+        ${panel("My Assigned Work", d.myWork || [], "No work assigned to you yet.", `<button type="button" class="btn btn-ghost btn-sm" data-we-jump-tab="mine">View All</button>`)}
+        ${panel("Upcoming Deadlines (7 Days)", d.upcomingDeadlines || [], "No upcoming deadlines in the next 7 days.")}
+        ${panel("Overdue Work", d.overdueWork || [], "No overdue work items — great job!", `<button type="button" class="btn btn-ghost btn-sm" data-we-jump-status="overdue">Filter Overdue</button>`)}
+        ${panel("Recent Work", d.recentWork || [], "No work items created yet.", `<button type="button" class="btn btn-ghost btn-sm" data-we-jump-tab="all">All Work</button>`)}
+      </div>
+      <div class="card we-dash-panel" style="margin-top:16px">
+        <div class="we-panel-head"><h3>Recent Work Activity</h3></div>
+        <div class="we-act-feed">${actHtml}</div>
+      </div>`;
+  }
+
+  function renderWeListTable(sumEl, bodyEl, tab) {
+    const list = WE.items || [];
+    const active = list.filter((w) => w.status !== "Delivered").length;
+    const delivered = list.filter((w) => w.status === "Delivered").length;
+    const overdue = list.filter((w) => w.overdue).length;
+    const revCount = list.filter((w) => w.status === "Revision").length;
+    sumEl.innerHTML = weSummaryCardsHtml([
+      ["Matching Items", list.length, WE_CAT_LABEL[tab] || "Filtered list", "", ""],
+      ["Active", active, "In workflow", "", "teal"],
+      ["In Revision", revCount, "Needs update", "Revision", "purple"],
+      ["Overdue", overdue, `${delivered} delivered`, "overdue", "red"]
+    ]);
+
+    if (!list.length) {
+      bodyEl.innerHTML = `<div class="card work-empty"><i class="fa-regular fa-folder-open"></i><p>No work items found for this view.</p>${canAction("work", "create") ? `<button type="button" class="btn btn-primary btn-sm" id="weEmptyAddBtn"><i class="fa-solid fa-plus"></i> Add ${tab === "internal" ? "Internal" : "Single"} Work</button>` : ""}</div>`;
+      $("#weEmptyAddBtn")?.addEventListener("click", () => openWorkEngineModal(tab === "internal" ? "internal" : "single"));
+      return;
+    }
+
+    const showMoney = can("payments");
+    const canEdit = canAction("work", "edit");
+    const canDel = canAction("work", "delete");
+    bodyEl.innerHTML = `<div class="card table-card"><div class="table-scroll"><table class="work-table we-table">
+      <thead><tr><th>Work ID &amp; Title</th><th>Category</th><th>Client</th><th>Assigned Team</th><th>Stage</th><th>Priority</th><th>Due Date</th><th>Progress</th>${showMoney ? "<th>Amount / Pay</th>" : ""}<th>Actions</th></tr></thead>
+      <tbody>${list.map((w) => {
+        const assignees = w.assignedNames?.length ? w.assignedNames.join(", ") : "Unassigned";
+        return `<tr>
+          <td>
+            <button type="button" class="we-title-btn" data-we-open="${escapeHtml(w.id)}">
+              <span class="we-id-tag">${escapeHtml(w.id)}</span> <b>${escapeHtml(w.title)}</b>
+            </button>
+            <div class="work-sub">${escapeHtml(w.workType || "—")}${w.projectGroup ? " · " + escapeHtml(w.projectGroup) : ""}</div>
+          </td>
+          <td><span class="we-cat-badge cat-${w.category}">${escapeHtml(WE_CAT_LABEL[w.category] || w.category)}</span></td>
+          <td>${w.clientName ? escapeHtml(w.clientName) : `<span class="muted">${w.category === "internal" ? "Agency Internal" : "—"}</span>`}</td>
+          <td><span class="we-assignees">${escapeHtml(assignees)}</span></td>
+          <td>
+            ${canEdit ? `<select class="we-inline-stage" data-we-stage="${escapeHtml(w.id)}">${WE_STAGES.map((st) => `<option value="${st}" ${st === w.status ? "selected" : ""}>${st}</option>`).join("")}</select>` : `<span class="we-badge ${weStageClass(w.status)}">${escapeHtml(w.status)}</span>`}
+          </td>
+          <td><span class="we-pri ${wePriClass(w.priority)}">${escapeHtml(w.priority)}</span></td>
+          <td class="${w.overdue ? "text-red" : ""}">${w.dueDate ? fmtDate(w.dueDate) : "—"}${w.overdue ? `<div class="we-overdue-pill">Overdue</div>` : ""}</td>
+          <td><div class="we-prog"><div class="we-prog-bar"><span style="width:${w.progress}%"></span></div><small>${w.progress}%</small></div></td>
+          ${showMoney ? `<td>${w.amount > 0 ? `<b>${fmtMoney(w.amount)}</b><div class="work-sub">${escapeHtml(w.paymentStatus)}</div>` : `<span class="muted">${w.category === "package" ? "Package" : w.category === "internal" ? "Internal" : "Free (₹0)"}</span>`}</td>` : ""}
+          <td class="work-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-we-open="${escapeHtml(w.id)}" title="Open Work Detail"><i class="fa-regular fa-eye"></i></button>
+            ${canEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-we-edit="${escapeHtml(w.id)}" title="Edit"><i class="fa-solid fa-pen"></i></button>` : ""}
+            ${canDel ? `<button type="button" class="btn btn-ghost btn-sm" data-we-del="${escapeHtml(w.id)}" title="Delete"><i class="fa-solid fa-trash"></i></button>` : ""}
+          </td>
+        </tr>`;
+      }).join("")}</tbody></table></div></div>`;
+  }
+
+  function renderWePackageView(sumEl, bodyEl, pkgs) {
+    const dlvs = WE.deliverables || [];
+    const activePkgs = (pkgs || []).filter((p) => p.status === "Active");
+    const done = dlvs.filter((d) => d.status === "Delivered").length;
+    sumEl.innerHTML = weSummaryCardsHtml([
+      ["Active Packages", activePkgs.length, "Design & Reel / Management", "", "teal"],
+      ["Total Deliverables", dlvs.length, "Auto & manual slots", "", ""],
+      ["Delivered", done, `${dlvs.length - done} pending`, "Delivered", "green"],
+      ["Work Items", (WE.items || []).length, "Unified tracking", "", "blue"]
+    ]);
+
+    const pkgStrip = activePkgs.length ? `<div class="card we-pkg-strip">
+      <div class="we-panel-head"><div><h3>Active Client Packages</h3><p class="muted">Generate or sync deliverables without creating duplicate records.</p></div></div>
+      <div class="we-pkg-cards">${activePkgs.map((p) => {
+        const count = dlvs.filter((d) => d.package_id === p.id).length;
+        const pDone = dlvs.filter((d) => d.package_id === p.id && d.status === "Delivered").length;
+        return `<div class="we-pkg-card">
+          <div><b>${escapeHtml(p.clientName)}</b><div class="work-sub">${escapeHtml(p.name)} (${escapeHtml(p.type)})</div></div>
+          <div class="we-pkg-meta">
+            <span><b>${pDone}/${count}</b> deliverables</span>
+            <button type="button" class="btn btn-outline btn-sm" data-we-gen-pkg="${escapeHtml(p.id)}"><i class="fa-solid fa-wand-sparkles"></i> Sync Deliverables</button>
+          </div>
+        </div>`;
+      }).join("")}</div>
+    </div>` : "";
+
+    const members = WE.meta?.members || [];
+    const canEdit = canAction("work", "edit");
+    const dlvRows = dlvs.length ? `<div class="card table-card" style="margin-top:16px">
+      <div class="card-head"><h3>Package Deliverables Queue (${dlvs.length})</h3></div>
+      <div class="table-scroll"><table class="work-table we-table">
+        <thead><tr><th>Deliverable</th><th>Client / Platform</th><th>Stage</th><th>Assigned Designer/Editor</th><th>Due Date</th><th>Detail</th></tr></thead>
+        <tbody>${dlvs.map((d) => `<tr>
+          <td><b>${escapeHtml(d.title)}</b><div class="work-sub">${escapeHtml(d.deliverable_kind)} #${d.slot_index} · ${escapeHtml(d.month_key || "")}</div></td>
+          <td>${escapeHtml(d.client_name || "—")}<div class="work-sub">${escapeHtml(d.platform || "Instagram")}</div></td>
+          <td>${canEdit ? `<select class="we-dlv-stage" data-we-dlv-stage="${escapeHtml(d.id)}">${WE_STAGES.map((st) => `<option value="${st}" ${st === d.status ? "selected" : ""}>${st}</option>`).join("")}</select>` : `<span class="we-badge ${weStageClass(d.status)}">${escapeHtml(d.status)}</span>`}</td>
+          <td>${canEdit ? `<select class="we-dlv-assign" data-we-dlv-assign="${escapeHtml(d.id)}"><option value="">Unassigned</option>${members.map((m) => `<option value="${m.id}" ${String(d.assigned_to || "") === String(m.id) ? "selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}</select>` : escapeHtml(d.assigned_to_name || "Unassigned")}</td>
+          <td>${d.due_date ? fmtDate(String(d.due_date).slice(0, 10)) : "—"}</td>
+          <td>${d.work_item_id ? `<button type="button" class="btn btn-ghost btn-sm" data-we-open="${escapeHtml(d.work_item_id)}"><i class="fa-regular fa-eye"></i> Open</button>` : "—"}</td>
+        </tr>`).join("")}</tbody>
+      </table></div>
+    </div>` : `<div class="card work-empty" style="margin-top:16px"><i class="fa-solid fa-boxes-stacked"></i><p>No deliverables generated yet. Click "Sync Deliverables" on any active package above.</p></div>`;
+
+    bodyEl.innerHTML = pkgStrip + dlvRows;
+  }
+
+  function renderWeTeamWorkload(sumEl, bodyEl) {
+    const wl = WE.workload || [];
+    const totalActive = wl.reduce((s, m) => s + (m.active || 0), 0);
+    const totalOverdue = wl.reduce((s, m) => s + (m.overdueWork || 0), 0);
+    const totalTasks = wl.reduce((s, m) => s + (m.openTasks || 0), 0);
+    sumEl.innerHTML = weSummaryCardsHtml([
+      ["Team Members", wl.length, "Active workspace team", "", ""],
+      ["Active Assigned Work", totalActive, "In progress + review", "", "teal"],
+      ["Overdue Work", totalOverdue, "Needs attention", "overdue", "red"],
+      ["Open Linked Tasks", totalTasks, "Tasks across team", "", "blue"]
+    ]);
+
+    bodyEl.innerHTML = `<div class="we-wl-grid">${wl.map((m) => {
+      const capPct = Math.min(100, Math.round((m.active / 10) * 100));
+      return `<div class="card we-wl-card">
+        <div class="we-wl-head">
+          <div class="we-avatar">${escapeHtml((m.name || "U").slice(0, 2).toUpperCase())}</div>
+          <div><h3>${escapeHtml(m.name)}</h3><span class="muted">${escapeHtml(m.role)}</span></div>
+          <div class="we-wl-badge">${m.active} active</div>
+        </div>
+        <div class="we-prog" style="margin:10px 0"><div class="we-prog-bar"><span style="width:${capPct}%"></span></div><small>${m.delivered} delivered</small></div>
+        <div class="we-wl-stats">
+          <span>In Review: <b>${m.inReview}</b></span>
+          <span>Revision: <b>${m.revision}</b></span>
+          <span class="${m.overdueWork ? "text-red" : ""}">Overdue: <b>${m.overdueWork}</b></span>
+          <span>Open Tasks: <b>${m.openTasks}</b></span>
+        </div>
+        <div class="we-mini-list" style="margin-top:10px">
+          ${(m.items || []).length ? m.items.map(weMiniWorkRow).join("") : `<div class="we-panel-empty">No active work assigned</div>`}
+        </div>
+      </div>`;
+    }).join("")}</div>`;
+  }
+
+  function renderWeKanban(sumEl, bodyEl) {
+    const list = WE.items || [];
+    sumEl.innerHTML = weSummaryCardsHtml([
+      ["Total Board Items", list.length, "Across 8 stages", "", ""],
+      ["Designing / Editing", list.filter((w) => w.status === "Designing / Editing").length, "Active production", "Designing / Editing", "teal"],
+      ["In Review", list.filter((w) => ["Internal Review", "Client Review"].includes(w.status)).length, "QA + Client approval", "Client Review", "blue"],
+      ["Delivered", list.filter((w) => w.status === "Delivered").length, "Completed", "Delivered", "green"]
+    ]);
+
+    const canEdit = canAction("work", "edit");
+    bodyEl.innerHTML = `<div class="we-kanban">${WE_STAGES.map((stage) => {
+      const cards = list.filter((w) => w.status === stage);
+      return `<section class="we-kanban-col">
+        <div class="we-kanban-head"><h4>${escapeHtml(stage)}</h4><span>${cards.length}</span></div>
+        <div class="we-kanban-cards">${cards.length ? cards.map((w) => `
+          <article class="we-k-card ${w.overdue ? "is-overdue" : ""}">
+            <div class="we-k-top">
+              <span class="we-id-tag">${escapeHtml(w.id)}</span>
+              <span class="we-pri ${wePriClass(w.priority)}">${escapeHtml(w.priority)}</span>
+            </div>
+            <button type="button" class="we-k-title" data-we-open="${escapeHtml(w.id)}">${escapeHtml(w.title)}</button>
+            <div class="work-sub">${escapeHtml(w.clientName || (w.category === "internal" ? "Internal Work" : "—"))} · ${escapeHtml(w.workType || w.category)}</div>
+            <div class="we-k-foot">
+              <span>${w.dueDate ? fmtDate(w.dueDate) : "No due"}</span>
+              ${canEdit ? `<select class="we-inline-stage" data-we-stage="${escapeHtml(w.id)}" title="Move stage">${WE_STAGES.map((st) => `<option value="${st}" ${st === w.status ? "selected" : ""}>${st}</option>`).join("")}</select>` : ""}
+            </div>
+          </article>`).join("") : `<div class="we-panel-empty">Empty</div>`}</div>
+      </section>`;
+    }).join("")}</div>`;
+  }
+
+  function renderWeReports(sumEl, bodyEl) {
+    const r = WE.reports || {};
+    sumEl.innerHTML = weSummaryCardsHtml([
+      ["Total Work Volume", r.total || 0, "Visible to role", "", ""],
+      ["Delivered Work", r.deliveredCount || 0, "Completed", "", "green"],
+      ["Overdue Work", r.overdueCount || 0, "Past due date", "", "red"],
+      ["Active Clients", (r.byClient || []).length, "Clients served", "", "teal"]
+    ]);
+
+    const barCard = (title, rows) => `<div class="card we-report-card">
+      <h3>${escapeHtml(title)}</h3>
+      ${(rows || []).length ? rows.slice(0, 10).map((x) => {
+        const pct = r.total ? Math.round((x.total / r.total) * 100) : 0;
+        return `<div class="we-rep-row">
+          <div class="we-rep-lbl"><span>${escapeHtml(x.label)}</span><b>${x.total}</b></div>
+          <div class="we-prog-bar"><span style="width:${pct}%"></span></div>
+          ${x.delivered !== undefined ? `<small class="muted">${x.delivered} delivered · ${x.overdue || 0} overdue</small>` : ""}
+        </div>`;
+      }).join("") : `<p class="muted">No records yet.</p>`}
+    </div>`;
+
+    bodyEl.innerHTML = `<div class="we-report-grid">
+      ${barCard("Work by Category", r.byCategory)}
+      ${barCard("Work by Status", r.byStatus)}
+      ${barCard("Work by Client", r.byClient)}
+      ${barCard("Work by Team Member", r.byMember)}
+      ${barCard("Monthly Work Volume", r.monthlyVolume)}
+    </div>
+    <div class="we-dash-grid" style="margin-top:16px">
+      <div class="card we-dash-panel"><div class="we-panel-head"><h3>Delivered Work (${(r.deliveredWork || []).length})</h3></div><div class="we-mini-list">${(r.deliveredWork || []).slice(0, 12).map(weMiniWorkRow).join("") || `<div class="we-panel-empty">No delivered work yet.</div>`}</div></div>
+      <div class="card we-dash-panel"><div class="we-panel-head"><h3>Overdue Work (${(r.overdueWork || []).length})</h3></div><div class="we-mini-list">${(r.overdueWork || []).slice(0, 12).map(weMiniWorkRow).join("") || `<div class="we-panel-empty">No overdue work.</div>`}</div></div>
+    </div>`;
+  }
+
+  /* ---------------- Universal Work Detail Page ------------------------- */
+  async function renderWorkDetailPage(workId) {
+    const page = $("#workDetailPage");
+    if (!page) return;
+    page.innerHTML = `<div class="we-loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading ${escapeHtml(workId)}…</div>`;
+    try {
+      await weEnsureMeta();
+      WE.detail = await Api.workEngineDetail(workId);
+      drawWorkDetail();
+    } catch (e) {
+      page.innerHTML = `<div class="card work-empty"><i class="fa-solid fa-lock"></i><p>${escapeHtml(e.message)}</p><button type="button" class="btn btn-primary btn-sm" id="weBackFromErr">Back to Work Hub</button></div>`;
+      $("#weBackFromErr")?.addEventListener("click", () => { window.location.hash = "work/dashboard"; setActiveView("work", "dashboard"); });
+    }
+  }
+
+  function drawWorkDetail() {
+    const page = $("#workDetailPage");
+    const d = WE.detail;
+    if (!page || !d?.work) return;
+    const w = d.work;
+    const canEdit = canAction("work", "edit");
+    const canManage = WE.meta?.canManage || canAction("work", "manage");
+    const showMoney = can("payments");
+    const tab = WE.detailTab || "overview";
+
+    const stepper = `<div class="we-stepper">${WE_STAGES.map((st, idx) => {
+      const curIdx = WE_STAGES.indexOf(w.status);
+      const cls = st === w.status ? "current" : (idx < curIdx ? "done" : "");
+      return `<button type="button" class="we-step ${cls}" ${canEdit ? `data-wd-stage="${st}"` : "disabled"}><span>${idx + 1}</span>${escapeHtml(st)}</button>`;
+    }).join("")}</div>`;
+
+    let tabBody = "";
+    if (tab === "overview") {
+      const members = WE.meta?.members || [];
+      const assignedIds = new Set((w.assignments || []).map((a) => String(a.userId)));
+      tabBody = `<div class="we-detail-grid">
+        <div class="card we-dash-panel">
+          <h3>Brief &amp; Specifications</h3>
+          <p class="we-prose">${escapeHtml(w.description || "No description provided.")}</p>
+          ${w.internalNotes ? `<h4 style="margin-top:14px">Internal Notes</h4><p class="we-prose muted">${escapeHtml(w.internalNotes)}</p>` : ""}
+          <div class="we-links-row">
+            ${w.canvaLink ? `<a class="btn btn-outline btn-sm" href="${escapeHtml(w.canvaLink)}" target="_blank" rel="noopener"><i class="fa-solid fa-palette"></i> Open Canva</a>` : ""}
+            ${w.driveLink ? `<a class="btn btn-outline btn-sm" href="${escapeHtml(w.driveLink)}" target="_blank" rel="noopener"><i class="fa-brands fa-google-drive"></i> Open Drive</a>` : ""}
+            ${w.oneTimeJobId ? `<span class="badge badge-info">Linked Job: ${escapeHtml(w.oneTimeJobId)}</span>` : ""}
+            ${w.packageId ? `<span class="badge badge-info">Package: ${escapeHtml(w.packageId)}</span>` : ""}
+          </div>
+        </div>
+        <div class="card we-dash-panel">
+          <h3>Assigned Team Members</h3>
+          <div class="we-assignee-picker">${members.map((m) => `
+            <label class="we-chk-pill"><input type="checkbox" name="wdAssignee" value="${escapeHtml(m.id)}" ${assignedIds.has(String(m.id)) ? "checked" : ""} ${canEdit ? "" : "disabled"}><span>${escapeHtml(m.name)} <small>(${escapeHtml(m.role)})</small></span></label>`).join("")}
+          </div>
+          ${canEdit ? `<button type="button" class="btn btn-primary btn-sm" style="margin-top:12px" id="wdSaveAssignBtn"><i class="fa-solid fa-users"></i> Save Assignments</button>` : ""}
+        </div>
+      </div>`;
+    } else if (tab === "tasks") {
+      const members = WE.meta?.members || [];
+      tabBody = `<div class="card we-dash-panel">
+        <div class="we-panel-head"><h3>Linked Tasks (${(d.tasks || []).length})</h3><span class="muted">Synced with My Tasks &amp; Calendar — no duplicates</span></div>
+        ${canAction("tasks", "create") ? `<form id="wdAddTaskForm" class="we-inline-form">
+          <input type="text" id="wdTaskTitle" required placeholder="Task title (appears in My Tasks & Calendar)…" />
+          <select id="wdTaskAssignee">${members.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("")}</select>
+          <select id="wdTaskPriority"><option>Medium</option><option>Urgent</option><option>High</option><option>Low</option></select>
+          <input type="date" id="wdTaskDue" />
+          <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-plus"></i> Add Task</button>
+        </form>` : ""}
+        <div class="table-scroll" style="margin-top:12px"><table class="work-table">
+          <thead><tr><th>Task</th><th>Assignee</th><th>Priority</th><th>Due</th><th>Status</th></tr></thead>
+          <tbody>${(d.tasks || []).length ? d.tasks.map((t) => `<tr>
+            <td><b>${escapeHtml(t.title)}</b></td>
+            <td>${escapeHtml(t.assignedToName || "—")}</td>
+            <td>${escapeHtml(t.priority)}</td>
+            <td>${t.dueDate ? fmtDate(t.dueDate) : "—"}</td>
+            <td><select class="we-inline-stage" data-wd-task-status="${escapeHtml(t.id)}">${["Open", "In Progress", "Review", "Done"].map((s) => `<option value="${s}" ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
+          </tr>`).join("") : `<tr><td colspan="5" class="muted">No tasks added to this work yet.</td></tr>`}</tbody>
+        </table></div>
+      </div>`;
+    } else if (tab === "files") {
+      tabBody = `<div class="card we-dash-panel">
+        <div class="we-panel-head"><h3>Files &amp; Links (${(d.files || []).length})</h3></div>
+        ${canEdit ? `<form id="wdAddFileForm" class="we-inline-form">
+          <select id="wdFileCat"><option value="reference">Reference File</option><option value="working">Working File</option><option value="final">Final Deliverable</option><option value="link">Canva / Drive Link</option></select>
+          <input type="text" id="wdFileTitle" placeholder="Title (e.g., Final Reel v2)" />
+          <input type="url" id="wdFileUrl" placeholder="Paste URL (Canva / Drive) OR choose file →" />
+          <input type="file" id="wdFileUpload" accept="image/*,.pdf,.mp4,.mov,.zip,.docx,.xlsx,.txt" />
+          <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-upload"></i> Add</button>
+        </form>` : ""}
+        <div class="we-files-grid">${(d.files || []).length ? d.files.map((f) => {
+          const isImg = (f.mime || "").startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(f.fileUrl);
+          return `<div class="we-file-card">
+            ${isImg ? `<a href="${escapeHtml(f.fileUrl)}" target="_blank" rel="noopener"><img src="${escapeHtml(f.fileUrl)}" alt="${escapeHtml(f.title)}" class="we-file-thumb"></a>` : `<div class="we-file-icon"><i class="fa-solid ${f.linkType === "canva" ? "fa-palette" : f.linkType === "drive" ? "fa-brands fa-google-drive" : "fa-file-lines"}"></i></div>`}
+            <div class="we-file-meta">
+              <span class="badge">${escapeHtml(f.category)}</span>
+              <a href="${escapeHtml(f.fileUrl)}" target="_blank" rel="noopener"><b>${escapeHtml(f.title)}</b></a>
+              <small class="muted">${escapeHtml(f.uploadedByName || "Team")} · ${fmtDateTime(f.createdAt)}</small>
+            </div>
+            ${canAction("work", "delete") ? `<button type="button" class="icon-btn-sm" data-wd-del-file="${escapeHtml(f.id)}"><i class="fa-solid fa-trash"></i></button>` : ""}
+          </div>`;
+        }).join("") : `<div class="we-panel-empty">No files or links uploaded yet.</div>`}</div>
+      </div>`;
+    } else if (tab === "revisions") {
+      const members = WE.meta?.members || [];
+      tabBody = `<div class="card we-dash-panel">
+        <div class="we-panel-head"><h3>Revisions History (${(d.revisions || []).length})</h3><span class="badge badge-success">Unlimited Revisions Policy</span></div>
+        ${canEdit ? `<form id="wdAddRevForm" class="we-rev-form">
+          <textarea id="wdRevDesc" rows="2" required placeholder="Describe what needs revision (no limit on revision rounds)…"></textarea>
+          <div class="we-inline-form">
+            <select id="wdRevAssignee"><option value="">Assign to member (optional)</option>${members.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("")}</select>
+            <input type="file" id="wdRevFile" accept="image/*,.pdf,.mp4,.zip" />
+            <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-code-branch"></i> Log Revision</button>
+          </div>
+        </form>` : ""}
+        <div class="we-rev-list">${(d.revisions || []).length ? d.revisions.map((r) => `
+          <div class="we-rev-card">
+            <div class="we-rev-top">
+              <b>Revision #${r.revisionNumber}</b>
+              <span class="badge ${r.status === "Resolved" || r.status === "Closed" ? "badge-success" : "badge-warning"}">${escapeHtml(r.status)}</span>
+              <small class="muted">By ${escapeHtml(r.requestedByName || "Team")}${r.assignedToName ? ` · Assigned: ${escapeHtml(r.assignedToName)}` : ""} · ${fmtDateTime(r.createdAt)}</small>
+            </div>
+            <p>${escapeHtml(r.description)}</p>
+            ${r.attachmentUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(r.attachmentUrl)}" target="_blank" rel="noopener"><i class="fa-solid fa-paperclip"></i> ${escapeHtml(r.attachmentName || "Attachment")}</a>` : ""}
+            ${canEdit && r.status !== "Resolved" ? `<button type="button" class="btn btn-outline btn-sm" data-wd-resolve-rev="${escapeHtml(r.id)}"><i class="fa-solid fa-check"></i> Mark Resolved</button>` : ""}
+          </div>`).join("") : `<div class="we-panel-empty">No revisions logged yet.</div>`}</div>
+      </div>`;
+    } else if (tab === "approvals") {
+      tabBody = `<div class="card we-dash-panel">
+        <div class="we-panel-head"><h3>Approvals (${(d.approvals || []).length})</h3><span class="muted">Authorized Managers / Owners only</span></div>
+        ${canManage ? `<form id="wdApproveForm" class="we-inline-form">
+          <select id="wdAprStage"><option>Internal Review</option><option>Client Review</option></select>
+          <select id="wdAprDecision"><option>Approved</option><option>Revision Requested</option><option>Rejected</option></select>
+          <input type="text" id="wdAprComment" placeholder="Reviewer comments / client feedback…" />
+          <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-stamp"></i> Submit Decision</button>
+        </form>` : `<p class="muted">Only authorized Managers or Owners can submit final approval decisions.</p>`}
+        <div class="we-rev-list" style="margin-top:12px">${(d.approvals || []).length ? d.approvals.map((a) => `
+          <div class="we-rev-card">
+            <div class="we-rev-top">
+              <b>${escapeHtml(a.stage)}</b>
+              <span class="badge ${a.decision === "Approved" ? "badge-success" : "badge-danger"}">${escapeHtml(a.decision)}</span>
+              <small class="muted">By ${escapeHtml(a.reviewerName)} · ${fmtDateTime(a.createdAt)}</small>
+            </div>
+            ${a.comments ? `<p>${escapeHtml(a.comments)}</p>` : ""}
+          </div>`).join("") : `<div class="we-panel-empty">No approval decisions recorded yet.</div>`}</div>
+      </div>`;
+    } else if (tab === "activity") {
+      tabBody = `<div class="card we-dash-panel"><h3>Activity Timeline</h3>
+        <div class="we-act-feed">${(d.activity || []).map((a) => `
+          <div class="we-act-row"><div class="we-act-dot"></div><div><div><b>${escapeHtml(a.actorName || "System")}</b> — ${escapeHtml(a.summary)}</div><small class="muted">${fmtDateTime(a.createdAt)}</small></div></div>`).join("") || `<div class="we-panel-empty">No activity yet.</div>`}</div>
+      </div>`;
+    } else if (tab === "payments") {
+      const p = d.payment;
+      if (!showMoney) {
+        tabBody = `<div class="card work-empty"><i class="fa-solid fa-eye-slash"></i><p>You do not have Payments view permission.</p></div>`;
+      } else if (!p) {
+        tabBody = `<div class="card work-empty"><i class="fa-solid fa-indian-rupee-sign"></i><p>${w.category === "internal" ? "Internal agency work does not create client payment records." : "Free Work (₹0) — no unnecessary payment record created."}</p></div>`;
+      } else {
+        tabBody = `<div class="card we-dash-panel">
+          <div class="we-panel-head"><h3>Linked Payment (${escapeHtml(p.paymentId || p.sourceId)})</h3><span class="badge">${escapeHtml(p.paymentStatus)}</span></div>
+          <div class="we-pay-stats">
+            <div><span>Total Amount</span><b>${fmtMoney(p.totalAmount)}</b></div>
+            <div><span>Paid</span><b class="text-green">${fmtMoney(p.paidAmount)}</b></div>
+            <div><span>Pending</span><b class="${p.pendingAmount > 0 ? "text-red" : ""}">${fmtMoney(p.pendingAmount)}</b></div>
+          </div>
+          ${p.sourceType === "one-time-job" && canAction("payments", "create") ? `<form id="wdAddPayForm" class="we-inline-form" style="margin-top:12px">
+            <input type="number" id="wdPayAmt" min="1" step="0.01" required placeholder="Amount (₹)" />
+            <input type="date" id="wdPayDate" value="${new Date().toISOString().slice(0, 10)}" />
+            <input type="text" id="wdPayType" value="UPI" placeholder="Mode (UPI/Cash/Bank)" />
+            <input type="text" id="wdPayNote" placeholder="Payment note" />
+            <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-plus"></i> Record Payment</button>
+          </form>` : ""}
+          <div class="table-scroll" style="margin-top:12px"><table class="work-table">
+            <thead><tr><th>Date</th><th>Amount</th><th>Mode</th><th>Note</th></tr></thead>
+            <tbody>${(p.history || []).length ? p.history.map((h) => `<tr><td>${fmtDate(h.date)}</td><td><b>${fmtMoney(h.amount)}</b></td><td>${escapeHtml(h.type || "UPI")}</td><td>${escapeHtml(h.note || "—")}</td></tr>`).join("") : `<tr><td colspan="4" class="muted">No installments recorded yet.</td></tr>`}</tbody>
+          </table></div>
+        </div>`;
+      }
+    }
+
+    const tabsList = [
+      ["overview", "Overview", "fa-circle-info"],
+      ["tasks", `Tasks (${(d.tasks || []).length})`, "fa-list-check"],
+      ["files", `Files (${(d.files || []).length})`, "fa-folder-open"],
+      ["revisions", `Revisions (${(d.revisions || []).length})`, "fa-code-branch"],
+      ["approvals", `Approvals (${(d.approvals || []).length})`, "fa-stamp"],
+      ["activity", "Activity", "fa-clock-rotate-left"],
+      ["payments", "Payments", "fa-indian-rupee-sign"]
+    ];
+
+    page.innerHTML = `
+      <div class="we-detail-head card">
+        <div class="we-detail-top">
+          <button type="button" class="btn btn-ghost btn-sm" id="wdBackBtn"><i class="fa-solid fa-arrow-left"></i> Back to Work</button>
+          <div class="we-detail-actions">
+            ${canEdit ? `<button type="button" class="btn btn-outline btn-sm" data-we-edit="${escapeHtml(w.id)}"><i class="fa-solid fa-pen"></i> Edit Work</button>` : ""}
+          </div>
+        </div>
+        <div class="we-detail-title-row">
+          <div>
+            <div class="we-detail-badges">
+              <span class="we-id-tag">${escapeHtml(w.id)}</span>
+              <span class="we-cat-badge cat-${w.category}">${escapeHtml(WE_CAT_LABEL[w.category] || w.category)}</span>
+              <span class="we-badge ${weStageClass(w.status)}">${escapeHtml(w.status)}</span>
+              <span class="we-pri ${wePriClass(w.priority)}">${escapeHtml(w.priority)}</span>
+            </div>
+            <h1>${escapeHtml(w.title)}</h1>
+            <p class="muted">${w.clientName ? `Client: <b>${escapeHtml(w.clientName)}</b>` : "Agency Internal"} · Type: ${escapeHtml(w.workType || "—")} · Start: ${w.startDate ? fmtDate(w.startDate) : "—"} · Due: ${w.dueDate ? fmtDate(w.dueDate) : "—"} · Progress: <b>${w.progress}%</b></p>
+          </div>
+          ${showMoney ? `<div class="we-detail-price">${w.amount > 0 ? `<small>Value / Payment</small><strong>${fmtMoney(w.amount)}</strong><span>${escapeHtml(w.paymentStatus)}</span>` : `<small>Billing</small><strong>₹0</strong><span>${w.category === "package" ? "Package Included" : "Free / No Charge"}</span>`}</div>` : ""}
+        </div>
+        ${stepper}
+        <div class="we-detail-tabs">${tabsList.map(([id, label, icon]) => `<button type="button" class="we-dtab ${tab === id ? "active" : ""}" data-wd-tab="${id}"><i class="fa-solid ${icon}"></i> ${escapeHtml(label)}</button>`).join("")}</div>
+      </div>
+      <div class="we-detail-body">${tabBody}</div>`;
+  }
+
+  /* ---------------- Add / Edit Single & Internal Work Modal ----------- */
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve({ fileName: file.name, dataUrl: fr.result });
+      fr.onerror = reject;
+      fr.readAsDataURL(file);
+    });
+  }
+
+  async function openWorkEngineModal(defaultCat = "single", existing = null) {
+    await weEnsureMeta();
+    WE.pendingFiles = [];
+    const cat = existing ? existing.category : (defaultCat === "internal" ? "internal" : "single");
+    $("#weEditId").value = existing ? existing.id : "";
+    $("#weOneTimeJobId").value = existing?.oneTimeJobId || "";
+    $("#weModalTitle").textContent = existing ? `Edit ${WE_CAT_LABEL[cat]}` : (cat === "internal" ? "Add Internal Work" : "Add Single Work");
+    $("#weCatSwitch").hidden = !!existing;
+    setWeModalCategory(cat, existing);
+
+    const clients = WE.meta?.clients || [];
+    $("#weClientSelect").innerHTML = `<option value="">${cat === "internal" ? "Optional Client (Agency-wide)…" : "Select Client…"}</option>` +
+      clients.map((c) => `<option value="${escapeHtml(c.clientKey)}">${escapeHtml(c.clientName)}${c.businessName ? ` (${escapeHtml(c.businessName)})` : ""}</option>`).join("");
+    $("#weClientSelect").value = existing?.clientKey || existing?.clientId || "";
+
+    const assignedSet = new Set((existing?.assignments || []).map((a) => String(a.userId)));
+    const members = WE.meta?.members || [];
+    $("#weAssigneePicker").innerHTML = members.map((m) => `
+      <label class="we-chk-pill"><input type="checkbox" name="weAssignee" value="${escapeHtml(m.id)}" ${assignedSet.has(String(m.id)) ? "checked" : ""}><span>${escapeHtml(m.name)} <small>(${escapeHtml(m.role)})</small></span></label>`).join("") || `<span class="muted">No active team members</span>`;
+
+    $("#weTitle").value = existing?.title || "";
+    $("#weProjectGroup").value = existing?.projectGroup || "";
+    $("#weStatus").value = existing?.status || "Brief Received";
+    $("#wePriority").value = existing?.priority || "Medium";
+    $("#weStartDate").value = existing?.startDate || new Date().toISOString().slice(0, 10);
+    $("#weDueDate").value = existing?.dueDate || "";
+    $("#weDescription").value = existing?.description || "";
+    $("#weCanvaLink").value = existing?.canvaLink || "";
+    $("#weDriveLink").value = existing?.driveLink || "";
+    $("#weInternalNotes").value = existing?.internalNotes || "";
+    $("#weRefFilesInput").value = "";
+    $("#weRefFilesPreview").innerHTML = "";
+
+    const showMoney = can("payments") && cat !== "internal";
+    $("#weAmountGroup").hidden = !showMoney;
+    $("#wePayStatusGroup").hidden = !showMoney;
+    $("#weAmount").value = existing?.amount ?? 0;
+    $("#wePaymentStatus").value = existing?.paymentStatus || (Number($("#weAmount").value) > 0 ? "Pending" : "Free");
+
+    $("#workEngineModalOverlay").hidden = false;
+  }
+
+  function setWeModalCategory(cat, existing = null) {
+    $("#weCategory").value = cat;
+    $$("#weCatSwitch .we-cat-pill").forEach((b) => b.classList.toggle("active", b.dataset.wecat === cat));
+    const types = cat === "internal" ? (WE.meta?.internalTypes || []) : (WE.meta?.singleTypes || []);
+    $("#weWorkType").innerHTML = types.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("");
+    if (existing?.workType && types.includes(existing.workType)) $("#weWorkType").value = existing.workType;
+    $("#weProjectGroupWrap").hidden = cat !== "internal";
+    $("#weClientReq").textContent = cat === "single" ? "*" : "(Optional)";
+    const showMoney = can("payments") && cat !== "internal";
+    $("#weAmountGroup").hidden = !showMoney;
+    $("#wePayStatusGroup").hidden = !showMoney;
+  }
+
+  function initWorkEngineUI() {
+    $("#workAddSingleBtn")?.addEventListener("click", () => openWorkEngineModal("single"));
+    $("#workAddInternalBtn")?.addEventListener("click", () => openWorkEngineModal("internal"));
+    $("#closeWeModal")?.addEventListener("click", () => { $("#workEngineModalOverlay").hidden = true; });
+    $("#cancelWeModal")?.addEventListener("click", () => { $("#workEngineModalOverlay").hidden = true; });
+    $("#workEngineModalOverlay")?.addEventListener("click", (e) => { if (e.target.id === "workEngineModalOverlay") $("#workEngineModalOverlay").hidden = true; });
+
+    $$("#weCatSwitch .we-cat-pill").forEach((b) => b.addEventListener("click", () => setWeModalCategory(b.dataset.wecat)));
+
+    $("#weAmount")?.addEventListener("input", () => {
+      const val = Number($("#weAmount").value) || 0;
+      if (val <= 0) $("#wePaymentStatus").value = "Free";
+      else if ($("#wePaymentStatus").value === "Free") $("#wePaymentStatus").value = "Pending";
+    });
+
+    $("#weRefFilesInput")?.addEventListener("change", async (e) => {
+      const files = [...(e.target.files || [])];
+      WE.pendingFiles = await Promise.all(files.map(readFileAsDataUrl));
+      $("#weRefFilesPreview").innerHTML = WE.pendingFiles.map((f) => `<span class="badge">${escapeHtml(f.fileName)}</span>`).join(" ");
+    });
+
+    $("#weWorkForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const cat = $("#weCategory").value;
+      const clientKey = $("#weClientSelect").value;
+      if (cat === "single" && !clientKey) { showToast("Single Work mate Client pasand karo", "error"); return; }
+      const clientObj = (WE.meta?.clients || []).find((c) => c.clientKey === clientKey);
+      const assigneeIds = $$("input[name='weAssignee']:checked").map((c) => c.value);
+      const amountVal = can("payments") && cat !== "internal" ? (Number($("#weAmount").value) || 0) : 0;
+
+      const payload = {
+        category: cat,
+        workType: $("#weWorkType").value,
+        title: $("#weTitle").value.trim(),
+        projectGroup: $("#weProjectGroup").value.trim(),
+        clientKey: clientKey || "",
+        clientId: clientObj?.clientId || clientKey || "",
+        clientName: clientObj?.clientName || "",
+        clientMobile: clientObj?.mobile || "",
+        status: $("#weStatus").value,
+        priority: $("#wePriority").value,
+        startDate: $("#weStartDate").value,
+        dueDate: $("#weDueDate").value,
+        description: $("#weDescription").value.trim(),
+        canvaLink: $("#weCanvaLink").value.trim(),
+        driveLink: $("#weDriveLink").value.trim(),
+        internalNotes: $("#weInternalNotes").value.trim(),
+        assigneeIds
+      };
+      if (can("payments") && cat !== "internal" && amountVal > 0) {
+        payload.amount = amountVal;
+        payload.paymentStatus = $("#wePaymentStatus").value === "Free" ? "Pending" : $("#wePaymentStatus").value;
+      }
+      if (!$("#weEditId").value && WE.pendingFiles.length) payload.referenceFiles = WE.pendingFiles;
+
+      try {
+        const editId = $("#weEditId").value;
+        if (editId) {
+          await Api.workEngineUpdate(editId, payload);
+          showToast("Work updated", "success");
+        } else {
+          await Api.workEngineCreate(payload);
+          showToast("Work created", "success");
+        }
+        $("#workEngineModalOverlay").hidden = true;
+        if (!$("#workDetailPage").hidden && editId) await renderWorkDetailPage(editId);
+        else await renderWorkEngineView(state.workTab);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    // Filters binding
+    const refilter = () => {
+      WE.filters = {
+        search: $("#weSearch")?.value || "",
+        category: $("#weCategoryFilter")?.value || "all",
+        client: $("#weClientFilter")?.value || "all",
+        assignee: $("#weAssigneeFilter")?.value || "all",
+        status: $("#weStatusFilter")?.value || "all",
+        priority: $("#wePriorityFilter")?.value || "all",
+        from: $("#weDateFrom")?.value || "",
+        to: $("#weDateTo")?.value || ""
+      };
+      renderWorkEngineView(state.workTab);
+    };
+    $("#weSearch")?.addEventListener("input", debounce(refilter, 250));
+    ["#weCategoryFilter", "#weClientFilter", "#weAssigneeFilter", "#weStatusFilter", "#wePriorityFilter", "#weDateFrom", "#weDateTo"].forEach((s) => {
+      $(s)?.addEventListener("change", refilter);
+    });
+    $("#weResetFilters")?.addEventListener("click", () => {
+      WE.filters = { search: "", category: "all", client: "all", assignee: "all", status: "all", priority: "all", from: "", to: "" };
+      ["#weSearch", "#weDateFrom", "#weDateTo"].forEach((s) => { if ($(s)) $(s).value = ""; });
+      ["#weCategoryFilter", "#weClientFilter", "#weAssigneeFilter", "#weStatusFilter", "#wePriorityFilter"].forEach((s) => { if ($(s)) $(s).value = "all"; });
+      renderWorkEngineView(state.workTab);
+    });
+
+    // Delegated clicks inside Work Engine container & summary KPIs
+    $("#workEngineContainer")?.addEventListener("click", async (e) => {
+      const openBtn = e.target.closest("[data-we-open]");
+      if (openBtn) { weOpenDetail(openBtn.dataset.weOpen); return; }
+
+      const jumpTab = e.target.closest("[data-we-jump-tab]");
+      if (jumpTab) { window.location.hash = `work/${jumpTab.dataset.weJumpTab}`; setActiveView("work", jumpTab.dataset.weJumpTab); return; }
+
+      const jumpSt = e.target.closest("[data-we-jump-status]");
+      if (jumpSt && jumpSt.dataset.weJumpStatus) {
+        WE.filters.status = jumpSt.dataset.weJumpStatus;
+        if ($("#weStatusFilter")) $("#weStatusFilter").value = WE.filters.status;
+        window.location.hash = "work/all";
+        setActiveView("work", "all");
+        return;
+      }
+
+      const editBtn = e.target.closest("[data-we-edit]");
+      if (editBtn) {
+        const w = WE.items.find((x) => x.id === editBtn.dataset.weEdit);
+        if (w) openWorkEngineModal(w.category, w);
+        return;
+      }
+
+      const delBtn = e.target.closest("[data-we-del]");
+      if (delBtn) {
+        const id = delBtn.dataset.weDel;
+        openConfirm("Delete Work", "Delete this work item and its linked history?", async () => {
+          await Api.workEngineDelete(id);
+          showToast("Work deleted", "success");
+          await renderWorkEngineView(state.workTab);
+        });
+        return;
+      }
+
+      const genPkg = e.target.closest("[data-we-gen-pkg]");
+      if (genPkg) {
+        try {
+          const res = await Api.workEngineGenerateDeliverables(genPkg.dataset.weGenPkg);
+          showToast(`${res.createdDeliverables} new deliverables generated (${res.totalDeliverables} total)`, "success");
+          await renderWorkEngineView("package");
+        } catch (err) { showToast(err.message, "error"); }
+      }
+    });
+
+    $("#workEngineContainer")?.addEventListener("change", async (e) => {
+      const stageSel = e.target.closest("[data-we-stage]");
+      if (stageSel) {
+        try {
+          await Api.workEngineStage(stageSel.dataset.weStage, stageSel.value);
+          showToast(`Moved to ${stageSel.value}`, "success");
+          await renderWorkEngineView(state.workTab);
+        } catch (err) { showToast(err.message, "error"); await renderWorkEngineView(state.workTab); }
+        return;
+      }
+      const dlvStage = e.target.closest("[data-we-dlv-stage]");
+      if (dlvStage) {
+        await Api.workEngineUpdateDeliverable(dlvStage.dataset.weDlvStage, { status: dlvStage.value });
+        showToast("Deliverable stage updated", "success");
+        return;
+      }
+      const dlvAssign = e.target.closest("[data-we-dlv-assign]");
+      if (dlvAssign) {
+        await Api.workEngineUpdateDeliverable(dlvAssign.dataset.weDlvAssign, { assignedTo: dlvAssign.value });
+        showToast("Deliverable assigned", "success");
+      }
+    });
+
+    // Delegated clicks & submits inside Universal Work Detail Page
+    const dp = $("#workDetailPage");
+    dp?.addEventListener("click", async (e) => {
+      if (e.target.closest("#wdBackBtn")) { window.location.hash = "work/dashboard"; setActiveView("work", "dashboard"); return; }
+      const tabBtn = e.target.closest("[data-wd-tab]");
+      if (tabBtn) { WE.detailTab = tabBtn.dataset.wdTab; drawWorkDetail(); return; }
+      const stageBtn = e.target.closest("[data-wd-stage]");
+      if (stageBtn) {
+        try {
+          await Api.workEngineStage(WE.detail.work.id, stageBtn.dataset.wdStage);
+          await renderWorkDetailPage(WE.detail.work.id);
+          showToast(`Stage updated: ${stageBtn.dataset.wdStage}`, "success");
+        } catch (err) { showToast(err.message, "error"); }
+        return;
+      }
+      const editBtn = e.target.closest("[data-we-edit]");
+      if (editBtn) { openWorkEngineModal(WE.detail.work.category, WE.detail.work); return; }
+      if (e.target.closest("#wdSaveAssignBtn")) {
+        const ids = $$("input[name='wdAssignee']:checked", dp).map((c) => c.value);
+        await Api.workEngineAssign(WE.detail.work.id, ids);
+        await renderWorkDetailPage(WE.detail.work.id);
+        showToast("Team assignments saved", "success");
+        return;
+      }
+      const delFile = e.target.closest("[data-wd-del-file]");
+      if (delFile) {
+        await Api.workEngineDeleteFile(WE.detail.work.id, delFile.dataset.wdDelFile);
+        await renderWorkDetailPage(WE.detail.work.id);
+        showToast("File removed", "success");
+        return;
+      }
+      const resRev = e.target.closest("[data-wd-resolve-rev]");
+      if (resRev) {
+        await Api.workEngineUpdateRevision(WE.detail.work.id, resRev.dataset.wdResolveRev, { status: "Resolved" });
+        await renderWorkDetailPage(WE.detail.work.id);
+        showToast("Revision marked Resolved", "success");
+      }
+    });
+
+    dp?.addEventListener("change", async (e) => {
+      const taskSel = e.target.closest("[data-wd-task-status]");
+      if (taskSel) {
+        await api(`/api/tasks/${encodeURIComponent(taskSel.dataset.wdTaskStatus)}`, { method: "PUT", body: JSON.stringify({ status: taskSel.value }) });
+        await renderWorkDetailPage(WE.detail.work.id);
+        showToast("Task updated", "success");
+      }
+    });
+
+    dp?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const wid = WE.detail?.work?.id;
+      if (!wid) return;
+      try {
+        if (e.target.id === "wdAddTaskForm") {
+          await Api.workEngineAddTask(wid, {
+            title: $("#wdTaskTitle").value.trim(),
+            assignedTo: $("#wdTaskAssignee").value,
+            priority: $("#wdTaskPriority").value,
+            dueDate: $("#wdTaskDue").value
+          });
+          showToast("Task added & synced to My Tasks", "success");
+        } else if (e.target.id === "wdAddFileForm") {
+          const f = $("#wdFileUpload")?.files?.[0];
+          const payload = { category: $("#wdFileCat").value, title: $("#wdFileTitle").value.trim(), fileUrl: $("#wdFileUrl").value.trim() };
+          if (f) Object.assign(payload, await readFileAsDataUrl(f));
+          await Api.workEngineAddFile(wid, payload);
+          showToast("File / link added", "success");
+        } else if (e.target.id === "wdAddRevForm") {
+          const f = $("#wdRevFile")?.files?.[0];
+          const payload = { description: $("#wdRevDesc").value.trim(), assignedTo: $("#wdRevAssignee").value || "" };
+          if (f) {
+            const read = await readFileAsDataUrl(f);
+            payload.dataUrl = read.dataUrl;
+            payload.attachmentName = read.fileName;
+          }
+          await Api.workEngineAddRevision(wid, payload);
+          showToast("Revision logged", "success");
+        } else if (e.target.id === "wdApproveForm") {
+          await Api.workEngineApprove(wid, {
+            stage: $("#wdAprStage").value,
+            decision: $("#wdAprDecision").value,
+            comments: $("#wdAprComment").value.trim()
+          });
+          showToast("Approval decision saved", "success");
+        } else if (e.target.id === "wdAddPayForm") {
+          await Api.workEngineAddPayment(wid, {
+            amount: Number($("#wdPayAmt").value),
+            date: $("#wdPayDate").value,
+            type: $("#wdPayType").value.trim(),
+            note: $("#wdPayNote").value.trim()
+          });
+          showToast("Payment recorded", "success");
+        }
+        await renderWorkDetailPage(wid);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
   }
 
   /* ================================================================== */
@@ -5896,7 +7304,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
 
   function taskCard(t) {
     return `<article class="task-card ${t.overdue ? "is-overdue" : ""}" data-id="${escapeHtml(t.id)}" tabindex="0" role="button" aria-label="Open task ${escapeHtml(t.title)}">
-      <div class="task-card-top"><span class="task-pri ${taskPriClass(t.priority)}">${escapeHtml(t.priority)}</span>${t.overdue ? `<span class="task-overdue-tag">Overdue</span>` : ""}</div>
+      <div class="task-card-top"><span class="task-pri ${taskPriClass(t.priority)}">${escapeHtml(t.priority)}</span>${t.workId ? `<span class="task-work-chip" data-open-work="${escapeHtml(t.workId)}" title="Open Work Detail"><i class="fa-solid fa-briefcase"></i> ${escapeHtml(t.workId)}</span>` : ""}${t.overdue ? `<span class="task-overdue-tag">Overdue</span>` : ""}</div>
       <div class="t-title">${escapeHtml(t.title)}</div>
       ${t.notes ? `<p class="task-card-notes">${escapeHtml(t.notes)}</p>` : ""}
       <div class="t-meta"><span><i class="fa-regular fa-user"></i> ${escapeHtml(t.assignedToName || "Unassigned")}</span>${t.dueDate ? `<span class="${t.overdue ? "task-due-late" : ""}"><i class="fa-regular fa-calendar"></i> ${escapeHtml(fmtDate(t.dueDate))}</span>` : ""}</div>
@@ -5911,6 +7319,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     const rows = list.map(t => `<tr class="${t.overdue ? "is-overdue" : ""}" data-task-row="${escapeHtml(t.id)}">
       <td class="task-table-title">
         <button type="button" class="task-title-open" data-task-open="${escapeHtml(t.id)}">${escapeHtml(t.title)}</button>
+        ${t.workId ? `<button type="button" class="task-work-chip" data-open-work="${escapeHtml(t.workId)}"><i class="fa-solid fa-briefcase"></i> ${escapeHtml(t.workId)}</button>` : ""}
         ${t.notes ? `<small>${escapeHtml(t.notes)}</small>` : ""}
         ${t.overdue ? `<span class="task-overdue-tag">Overdue</span>` : ""}
       </td>
@@ -6207,6 +7616,14 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       if (sel) { e.stopPropagation(); taskSetStatus(sel.dataset.taskStatus, sel.value); }
     });
     $("#taskCols").addEventListener("click", e => {
+      const workChip = e.target.closest("[data-open-work]");
+      if (workChip) {
+        e.stopPropagation();
+        const wid = workChip.dataset.openWork;
+        window.location.hash = `work/${wid}`;
+        setActiveView("work", wid);
+        return;
+      }
       const calendarNav = e.target.closest("[data-task-calendar]");
       if (calendarNav) {
         TASKS.calendarCursor = new Date(TASKS.calendarCursor.getFullYear(), TASKS.calendarCursor.getMonth() + Number(calendarNav.dataset.taskCalendar), 1);
