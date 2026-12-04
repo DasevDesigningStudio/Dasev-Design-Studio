@@ -356,7 +356,7 @@
     if (view === "reports") { populatePeriodSelect($("#reportPeriod"), "this-month"); runReport(); }
     if (view === "categories") renderCategoriesView();
     if (view === "expenses") renderExpensesView();
-    if (view === "export") { populateInvoiceSelect(); populatePdfMonthSelect(); }
+    if (view === "export") { populateExportClientSelect(); populateInvoiceSelect(); populatePdfMonthSelect(); }
     if (view === "settings") { renderSettingsForm(); renderTeamCard(); }
     if (view === "packages") renderPackagesView(arg);
     if (view === "management") renderManagementView(arg);
@@ -1504,6 +1504,13 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         <b>Mobile:</b> ${escapeHtml(client.mobile || "—")} &nbsp;·&nbsp;
         <b>Instagram:</b> ${escapeHtml(client.instagram || "—")}
       </p>
+      ${can("payments") ? `<div class="client-drawer-export-bar">
+        <span class="client-drawer-export-label"><i class="fa-solid fa-file-export"></i> Export Statement</span>
+        <div class="client-drawer-export-actions">
+          <button type="button" class="btn btn-outline btn-sm" id="cdExportPendingPdfBtn"><i class="fa-solid fa-file-pdf"></i> Pending PDF</button>
+          <button type="button" class="btn btn-primary btn-sm" id="cdExportStatementPdfBtn"><i class="fa-solid fa-file-invoice"></i> Full Statement PDF</button>
+        </div>
+      </div>` : ""}
       <div class="drawer-section" style="margin-bottom:14px;">
         <div class="drawer-section-head"><h3>Contact Details</h3></div>
         <div class="inline-form" style="flex-direction:column; align-items:stretch;">
@@ -1528,6 +1535,14 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         </div>
       </div>
     `;
+    $("#cdExportPendingPdfBtn")?.addEventListener("click", () => {
+      exportClientStatementPdf({ client, payments: clientPaymentsOf(client), mode: "pending", range: { from: "", to: "", label: "All Time" } });
+    });
+
+    $("#cdExportStatementPdfBtn")?.addEventListener("click", () => {
+      exportClientStatementPdf({ client, payments: clientPaymentsOf(client), mode: "all", range: { from: "", to: "", label: "All Time" } });
+    });
+
     $("#saveClientDetailsBtn")?.addEventListener("click", async () => {
       if (!client.clientId) {
         showToast("Client ID nathi, page refresh karo", "error");
@@ -2183,11 +2198,188 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   /* ------------------------------------------------------------------ */
-  /* Export (Excel / CSV / PDF / Invoice)                                */
+  /* Export (Excel / CSV / PDF / Invoice + Single-Client Statements)     */
   /* ------------------------------------------------------------------ */
+  const clientKeyOfPayment = (p) => String(p?.clientId || p?.mobile || p?.clientName || "").trim();
+  const slugifyFile = (s) => String(s || "client").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "client";
+
+  function clientPaymentsOf(client) {
+    if (!client) return [];
+    const targetKey = String(client.clientKey || client.clientId || client.mobile || client.clientName || "").trim();
+    return state.payments.filter((p) => {
+      if (targetKey && clientKeyOfPayment(p) === targetKey) return true;
+      if (client.clientId && p.clientId && String(p.clientId) === String(client.clientId)) return true;
+      if (client.mobile && p.mobile && String(p.mobile).trim() === String(client.mobile).trim()) return true;
+      return false;
+    });
+  }
+
+  function getExportClients() {
+    const map = new Map();
+    state.payments.forEach((p) => {
+      const key = clientKeyOfPayment(p);
+      if (!key) return;
+      if (!map.has(key)) {
+        map.set(key, {
+          clientKey: key,
+          clientId: p.clientId || "",
+          clientName: p.clientName || p.businessName || p.mobile || key,
+          businessName: p.businessName || "",
+          mobile: p.mobile || "",
+          totalBusiness: 0,
+          totalReceived: 0,
+          totalPending: 0,
+          payments: []
+        });
+      }
+      const c = map.get(key);
+      c.totalBusiness += Number(p.totalAmount) || 0;
+      c.totalReceived += Number(p.paidAmount) || 0;
+      c.totalPending += Number(p.pendingAmount) || 0;
+      c.payments.push(p);
+      if (p.clientName) c.clientName = p.clientName;
+      if (p.businessName) c.businessName = p.businessName;
+      if (p.mobile) c.mobile = p.mobile;
+    });
+    const all = Array.from(map.values());
+    const pending = all.filter((c) => c.totalPending > 0).sort((a, b) => b.totalPending - a.totalPending);
+    const settled = all.filter((c) => c.totalPending <= 0).sort((a, b) => a.clientName.localeCompare(b.clientName));
+    return { all, pending, settled };
+  }
+
+  function selectedExportClient() {
+    const sel = $("#exportClientSelect");
+    const val = sel?.value || "all";
+    if (!val || val === "all") return null;
+    const { all } = getExportClients();
+    const client = all.find((c) => c.clientKey === val);
+    return client ? { key: val, client, payments: client.payments } : null;
+  }
+
+  function updateExportClientBanner() {
+    const banner = $("#exportClientBanner");
+    const text = $("#exportClientBannerText");
+    if (!banner || !text) return;
+    const sel = selectedExportClient();
+    if (!sel) {
+      banner.hidden = true;
+      text.textContent = "";
+      return;
+    }
+    const c = sel.client;
+    const label = c.businessName && c.businessName !== c.clientName ? `${c.clientName} (${c.businessName})` : c.clientName;
+    text.textContent = `Filtered to ${label} · Business: ${fmtMoney(c.totalBusiness)} · Received: ${fmtMoney(c.totalReceived)} · Pending: ${fmtMoney(c.totalPending)}`;
+    banner.hidden = false;
+  }
+
+  function populateExportClientSelect() {
+    const sel = $("#exportClientSelect");
+    if (!sel) return;
+    const keep = sel.value || "all";
+    const { pending, settled } = getExportClients();
+    const optHtml = (c, showPending) => {
+      const name = c.businessName && c.businessName !== c.clientName ? `${c.clientName} · ${c.businessName}` : c.clientName;
+      const suffix = showPending ? ` (Pending ${fmtMoney(c.totalPending)})` : "";
+      return `<option value="${escapeHtml(c.clientKey)}">${escapeHtml(name + suffix)}</option>`;
+    };
+    sel.innerHTML = `<option value="all">All Clients (${pending.length + settled.length})</option>` +
+      (pending.length ? `<optgroup label="Pending Balance (${pending.length})">${pending.map((c) => optHtml(c, true)).join("")}</optgroup>` : "") +
+      (settled.length ? `<optgroup label="Settled Clients (${settled.length})">${settled.map((c) => optHtml(c, false)).join("")}</optgroup>` : "");
+    sel.value = [...sel.options].some((o) => o.value === keep) ? keep : "all";
+    updateExportClientBanner();
+  }
+
+  function exportClientStatementPdf({ client, payments, mode = "all", range = { from: "", to: "", label: "All Time" } }) {
+    const pdfMoney = (n) => "Rs. " + (Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+    const inRange = (d, r) => {
+      const day = String(d || "").slice(0, 10);
+      if (!day) return !r.from && !r.to;
+      return (!r.from || day >= r.from) && (!r.to || day <= r.to);
+    };
+    const sum = (arr, f) => arr.reduce((t, x) => t + (Number(f(x)) || 0), 0);
+    const labelName = client.businessName && client.businessName !== client.clientName ? `${client.clientName} (${client.businessName})` : (client.clientName || "Client");
+    const slug = slugifyFile(client.clientName || client.businessName || "client");
+    const fileSuffix = (!range.from && !range.to ? "all-time" : `${range.from || "start"}_to_${range.to || "today"}`);
+    const today = isoLocal(new Date());
+
+    let rows = (payments || []).filter((p) => inRange(p.date, range));
+    if (mode === "pending") {
+      rows = rows.filter((p) => (Number(p.pendingAmount) || 0) > 0).sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"));
+      if (!rows.length) { showToast("Aa client nu koi pending payment nathi", "error"); return; }
+      const overdue = rows.filter((p) => p.dueDate && p.dueDate < today);
+      makeReportPdf({
+        title: `Pending Statement — ${labelName}`,
+        range,
+        landscape: true,
+        columnStyles: { 2: { cellWidth: 72 } },
+        head: ["Date", "Category", "Work Details", "Total", "Paid", "Pending", "Due Date"],
+        body: rows.map((p) => [fmtDate(p.date), p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), pdfMoney(p.pendingAmount), p.dueDate ? fmtDate(p.dueDate) : "—"]),
+        foot: ["", "", "Total", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), pdfMoney(sum(rows, (p) => p.pendingAmount)), ""],
+        color: [221, 154, 46],
+        footColor: [253, 243, 226],
+        summary: [["Client", labelName], ["Total Pending", pdfMoney(sum(rows, (p) => p.pendingAmount))], ["Overdue", `${overdue.length} (${pdfMoney(sum(overdue, (p) => p.pendingAmount))})`]],
+        filename: `pending-${slug}-${fileSuffix}.pdf`,
+        onCell: (hd) => {
+          if (hd.section !== "body") return;
+          const p = rows[hd.row.index];
+          if (p && p.dueDate && p.dueDate < today && (hd.column.index === 5 || hd.column.index === 6)) {
+            hd.cell.styles.textColor = [200, 60, 60];
+            hd.cell.styles.fontStyle = "bold";
+          }
+        }
+      });
+      return;
+    }
+
+    if (mode === "received") {
+      rows = rows.filter((p) => (Number(p.paidAmount) || 0) > 0).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      if (!rows.length) { showToast("Aa client nu koi received payment nathi", "error"); return; }
+      makeReportPdf({
+        title: `Received Payments — ${labelName}`,
+        range,
+        landscape: true,
+        columnStyles: { 2: { cellWidth: 72 } },
+        head: ["Date", "Category", "Work Details", "Total", "Received", "Pending", "Status"],
+        body: rows.map((p) => [fmtDate(p.date), p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), pdfMoney(p.pendingAmount), p.status || "—"]),
+        foot: ["", "", "Total", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), pdfMoney(sum(rows, (p) => p.pendingAmount)), ""],
+        color: [18, 117, 108],
+        footColor: [230, 240, 239],
+        summary: [["Client", labelName], ["Total Received", pdfMoney(sum(rows, (p) => p.paidAmount))], ["Still Pending", pdfMoney(sum(rows, (p) => p.pendingAmount))]],
+        filename: `received-${slug}-${fileSuffix}.pdf`
+      });
+      return;
+    }
+
+    rows = rows.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    if (!rows.length) { showToast("Aa client mate koi payment record nathi", "error"); return; }
+    makeReportPdf({
+      title: `Client Statement — ${labelName}`,
+      range,
+      landscape: true,
+      columnStyles: { 2: { cellWidth: 68 } },
+      head: ["Date", "Category", "Work Details", "Total", "Paid", "Pending", "Status", "Due Date"],
+      body: rows.map((p) => [fmtDate(p.date), p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), pdfMoney(p.pendingAmount), p.status || "—", p.dueDate ? fmtDate(p.dueDate) : "—"]),
+      foot: ["", "", "Totals", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), pdfMoney(sum(rows, (p) => p.pendingAmount)), "", ""],
+      color: [18, 117, 108],
+      footColor: [230, 240, 239],
+      summary: [["Total Business", pdfMoney(sum(rows, (p) => p.totalAmount))], ["Total Received", pdfMoney(sum(rows, (p) => p.paidAmount))], ["Remaining Pending", pdfMoney(sum(rows, (p) => p.pendingAmount))]],
+      filename: `statement-${slug}-${fileSuffix}.pdf`,
+      onCell: (hd) => {
+        if (hd.section !== "body") return;
+        const p = rows[hd.row.index];
+        if (p && Number(p.pendingAmount) > 0 && p.dueDate && p.dueDate < today && (hd.column.index === 5 || hd.column.index === 7)) {
+          hd.cell.styles.textColor = [200, 60, 60];
+          hd.cell.styles.fontStyle = "bold";
+        }
+      }
+    });
+  }
+
   function populateInvoiceSelect() {
     const select = $("#invoicePaymentSelect");
-    select.innerHTML = state.payments.map((p) =>
+    const selClient = selectedExportClient();
+    const list = selClient ? selClient.payments : state.payments;
+    select.innerHTML = list.map((p) =>
       `<option value="${p.id}">${escapeHtml(p.clientName)} — ${fmtMoney(p.totalAmount)} (${fmtDate(p.date)})</option>`
     ).join("") || `<option value="">No payments available</option>`;
   }
@@ -2375,6 +2567,11 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     $("#pdfPendingBtn")?.addEventListener("click", () => {
       const range = getPdfRange();
       if (!range) return;
+      const selClient = selectedExportClient();
+      if (selClient) {
+        exportClientStatementPdf({ client: selClient.client, payments: selClient.payments, mode: "pending", range });
+        return;
+      }
       const today = isoLocal(new Date());
       const rows = state.payments
         .filter((p) => (Number(p.pendingAmount) || 0) > 0 && inRange(p.date, range))
@@ -2405,6 +2602,11 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     $("#pdfReceivedBtn")?.addEventListener("click", () => {
       const range = getPdfRange();
       if (!range) return;
+      const selClient = selectedExportClient();
+      if (selClient) {
+        exportClientStatementPdf({ client: selClient.client, payments: selClient.payments, mode: "received", range });
+        return;
+      }
       const rows = state.payments
         .filter((p) => (Number(p.paidAmount) || 0) > 0 && inRange(p.date, range))
         .sort((a, b) => String(b.date).localeCompare(String(a.date)));
@@ -2446,30 +2648,70 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     listViewBtn?.addEventListener("click", () => setExportLayout("list"));
     setExportLayout("cards");
 
+    $("#exportClientSelect")?.addEventListener("change", () => {
+      updateExportClientBanner();
+      populateInvoiceSelect();
+    });
+    $("#exportClientClear")?.addEventListener("click", () => {
+      const sel = $("#exportClientSelect");
+      if (sel) sel.value = "all";
+      updateExportClientBanner();
+      populateInvoiceSelect();
+    });
+
     $("#exportExcelBtn").addEventListener("click", () => {
       if (typeof XLSX === "undefined") { showToast("Excel library not loaded", "error"); return; }
-      const paymentRows = state.payments.map((p) => ({
+      const selClient = selectedExportClient();
+      const sourcePayments = selClient ? selClient.payments : state.payments;
+      const paymentRows = sourcePayments.map((p) => ({
         Client: p.clientName, Mobile: p.mobile, Business: p.businessName, Instagram: p.instagram,
         Category: p.category, Date: p.date, Total: p.totalAmount, Paid: p.paidAmount,
         Pending: p.pendingAmount, Status: p.status, "Due Date": p.dueDate, Notes: p.notes
       }));
-      const expenseRows = state.expenses.map((e) => ({
-        Date: e.date, Category: e.category, Amount: e.amount, Notes: e.notes
-      }));
-      const profitRows = buildMonthlyProfitSummary().map((r) => ({
-        Month: r.label, Income: r.income, Expenses: r.expenses, Profit: r.profit
-      }));
-
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(paymentRows), "Payments");
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(expenseRows), "Expenses");
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(profitRows), "Monthly Profit");
-      XLSX.writeFile(wb, `payflow-export-${Date.now()}.xlsx`);
+      if (selClient) {
+        const c = selClient.client;
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([{
+          Client: c.clientName, Business: c.businessName, Mobile: c.mobile,
+          "Total Business": c.totalBusiness, Received: c.totalReceived, Pending: c.totalPending
+        }]), "Client Summary");
+        XLSX.writeFile(wb, `${slugifyFile(c.clientName || c.businessName)}-export-${Date.now()}.xlsx`);
+      } else {
+        const expenseRows = state.expenses.map((e) => ({
+          Date: e.date, Category: e.category, Amount: e.amount, Notes: e.notes
+        }));
+        const profitRows = buildMonthlyProfitSummary().map((r) => ({
+          Month: r.label, Income: r.income, Expenses: r.expenses, Profit: r.profit
+        }));
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(expenseRows), "Expenses");
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(profitRows), "Monthly Profit");
+        XLSX.writeFile(wb, `payflow-export-${Date.now()}.xlsx`);
+      }
       showToast("Excel file downloaded", "success");
     });
 
     $("#exportCsvBtn").addEventListener("click", () => {
-      window.location.href = "/api/export/csv";
+      const selClient = selectedExportClient();
+      if (!selClient) {
+        window.location.href = "/api/export/csv";
+        return;
+      }
+      const escCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const headers = ["ID", "Date", "Client", "Mobile", "Business", "Category", "Total", "Paid", "Pending", "Status", "Due Date", "Notes"];
+      const lines = [headers.join(",")].concat(
+        selClient.payments.map((p) => [p.id, p.date, p.clientName, p.mobile, p.businessName, p.category, p.totalAmount, p.paidAmount, p.pendingAmount, p.status, p.dueDate, p.notes].map(escCsv).join(","))
+      );
+      const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${slugifyFile(selClient.client.clientName || selClient.client.businessName)}-payments.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast("Client CSV downloaded", "success");
     });
 
     $("#exportExpensesCsvBtn").addEventListener("click", () => {
@@ -2477,6 +2719,11 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     });
 
     $("#exportPdfBtn").addEventListener("click", () => {
+      const selClient = selectedExportClient();
+      if (selClient) {
+        exportClientStatementPdf({ client: selClient.client, payments: selClient.payments, mode: "all", range: { from: "", to: "", label: "All Time" } });
+        return;
+      }
       if (typeof window.jspdf === "undefined") { showToast("PDF library not loaded", "error"); return; }
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF();
@@ -5474,13 +5721,13 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   /* ====================== My Tasks — upgraded views ====================== */
   const TASK_STATUS = ["Open", "In Progress", "Review", "Done"];
   const TASK_PRIORITY = ["Urgent", "High", "Medium", "Low"];
-  const TASKS = { list: [], loaded: false, bound: false, filter: "mine", editingId: null, view: "list", search: "", priority: "all", assignee: "all", calendarCursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1) };
+  const TASKS = { list: [], loaded: false, bound: false, filter: "all", status: "all", editingId: null, view: "list", search: "", priority: "all", assignee: "all", calendarCursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1) };
 
   const taskToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
   const taskPriClass = (p) => "task-pri-" + String(p || "medium").toLowerCase();
   const taskStatusClass = (s) => "task-status-" + String(s || "open").toLowerCase().replace(/[^a-z]+/g, "-");
 
-  function taskVisibleList() {
+  function taskBaseList() {
     const me = state.me;
     let list = TASKS.list;
     if (TASKS.filter === "createdByMe") list = list.filter((t) => String(t.createdBy) === String(me.id));
@@ -5494,6 +5741,12 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     return list;
   }
 
+  function taskVisibleList() {
+    let list = taskBaseList();
+    if (TASKS.status && TASKS.status !== "all") list = list.filter((t) => t.status === TASKS.status);
+    return list;
+  }
+
   function taskCounts() {
     const me = state.me;
     return {
@@ -5501,6 +5754,13 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       createdByMe: TASKS.list.filter((t) => String(t.createdBy) === String(me.id)).length,
       all: TASKS.list.length
     };
+  }
+
+  function taskStatusCounts(baseList) {
+    const src = baseList || taskBaseList();
+    const counts = { all: src.length };
+    TASK_STATUS.forEach(s => { counts[s] = src.filter(t => t.status === s).length; });
+    return counts;
   }
 
   function updateTaskBadge() {
@@ -5653,14 +5913,13 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   function taskRenderAll() {
+    const baseList = taskBaseList();
     const list = taskVisibleList();
-    taskRenderOverview(list);
+    taskRenderOverview(baseList);
     const host = $("#taskCols");
     if (!host) return;
-    if (TASKS.view === "kanban") host.innerHTML = taskRenderKanban(list);
-    else if (TASKS.view === "calendar") host.innerHTML = taskRenderCalendar(list);
-    else if (TASKS.view === "reports") host.innerHTML = taskRenderReports(list);
-    else host.innerHTML = taskRenderList(list);
+    if (TASKS.view !== "kanban") TASKS.view = "list";
+    host.innerHTML = TASKS.view === "kanban" ? taskRenderKanban(list) : taskRenderList(list);
 
     const c = taskCounts();
     $$("#taskFilters .chip").forEach(b => {
@@ -5668,11 +5927,32 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       const em = b.querySelector("em");
       if (em) em.textContent = c[b.dataset.f];
     });
-    $$("#taskViewSwitch [data-task-view]").forEach(b => {
-      const active = b.dataset.taskView === TASKS.view;
-      b.classList.toggle("active", active);
-      b.setAttribute("aria-pressed", active ? "true" : "false");
-    });
+    const sc = taskStatusCounts(baseList);
+    const statusSel = $("#taskStatusFilter");
+    if (statusSel) {
+      const labels = [
+        ["all", "All statuses", false],
+        ["Open", "Open", true],
+        ["In Progress", "In Progress", true],
+        ["Review", "In Review", true],
+        ["Done", "Done", true]
+      ];
+      labels.forEach(([val, text, withCount]) => {
+        const opt = statusSel.querySelector(`option[value="${val}"]`);
+        if (opt) opt.textContent = withCount ? `${text} (${sc[val] ?? 0})` : text;
+      });
+      if (statusSel.value !== TASKS.status) statusSel.value = TASKS.status;
+    }
+    const toggleBtn = $("#taskViewToggleBtn");
+    if (toggleBtn) {
+      const isKanban = TASKS.view === "kanban";
+      toggleBtn.dataset.taskView = TASKS.view;
+      toggleBtn.setAttribute("aria-pressed", isKanban ? "true" : "false");
+      toggleBtn.setAttribute("aria-label", isKanban ? "Kanban view (click for List view)" : "List view (click for Kanban view)");
+      toggleBtn.title = isKanban ? "Kanban view (click for List)" : "List view (click for Kanban)";
+      const ico = toggleBtn.querySelector("i");
+      if (ico) ico.className = isKanban ? "fa-solid fa-table-columns" : "fa-solid fa-list";
+    }
     const assigneeFilter = $("#taskAssigneeFilter");
     if (assigneeFilter && assigneeFilter.value !== TASKS.assignee) assigneeFilter.value = TASKS.assignee;
     updateTaskBadge();
@@ -5791,9 +6071,16 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     $("#taskModalClose").addEventListener("click", taskCloseModal);
     $("#taskForm").addEventListener("submit", taskSubmit);
     $("#taskSearch").addEventListener("input", e => { TASKS.search = e.target.value.trim(); taskRenderAll(); });
+    $("#taskStatusFilter")?.addEventListener("change", e => { TASKS.status = e.target.value; taskRenderAll(); });
     $("#taskPriorityFilter").addEventListener("change", e => { TASKS.priority = e.target.value; taskRenderAll(); });
     $("#taskAssigneeFilter").addEventListener("change", e => { TASKS.assignee = e.target.value; taskRenderAll(); });
     $("#taskViewSwitch").addEventListener("click", e => {
+      const toggle = e.target.closest("#taskViewToggleBtn");
+      if (toggle) {
+        TASKS.view = TASKS.view === "kanban" ? "list" : "kanban";
+        taskRenderAll();
+        return;
+      }
       const b = e.target.closest("[data-task-view]"); if (!b) return;
       TASKS.view = b.dataset.taskView; taskRenderAll();
     });
@@ -5808,7 +6095,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         } catch (e) { showToast(e.message, "error"); }
       });
     });
-    $("#taskFilters").addEventListener("click", e => {
+    $("#taskFilters")?.addEventListener("click", e => {
       const b = e.target.closest(".chip[data-f]"); if (!b) return;
       TASKS.filter = b.dataset.f; taskRenderAll();
     });
