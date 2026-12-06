@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
 <!-- Styles -->
-<link rel="stylesheet" href="style.css?v=26" />
+<link rel="stylesheet" href="style.css?v=34" />
 </head>
 <body>
 
@@ -49,16 +49,11 @@
     <div class="nav-group-label">Work</div>
     <button type="button" class="nav-item nav-parent open" data-toggle="navWork"><i class="fa-regular fa-building"></i><span>Work</span><i class="fa-solid fa-chevron-down nav-caret"></i></button>
     <div class="nav-sub open" id="navWork">
-      <a href="#work/dashboard" class="nav-item" data-view="work"><i class="fa-solid fa-layer-group"></i><span>Work Dashboard</span></a>
       <a href="#work/all" class="nav-item" data-view="work"><i class="fa-solid fa-briefcase"></i><span>All Work</span></a>
       <a href="#work/single" class="nav-item" data-view="work"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Single Work</span></a>
-      <a href="#work/package" class="nav-item" data-view="work"><i class="fa-solid fa-boxes-stacked"></i><span>Package Deliverables</span></a>
+      <a href="#work/package" class="nav-item" data-view="work"><i class="fa-solid fa-boxes-stacked"></i><span>Packages</span></a>
       <a href="#work/internal" class="nav-item" data-view="work"><i class="fa-solid fa-building-user"></i><span>Internal Work</span></a>
       <a href="#content-production" class="nav-item" data-view="content-production"><i class="fa-solid fa-film"></i><span>Content Production</span></a>
-      <div class="nav-sub-label"><i class="fa-solid fa-cube"></i> Packages</div>
-      <a href="#packages" class="nav-item nav-deep" data-view="packages"><i class="fa-solid fa-pen-ruler"></i><span>Design &amp; Reel</span></a>
-      <a href="#management" class="nav-item nav-deep" data-view="management"><i class="fa-solid fa-bars-progress"></i><span>Management</span></a>
-      <a href="#work/festival" class="nav-item nav-deep" data-view="work"><i class="fa-solid fa-gift"></i><span>64 Festival Posts</span></a>
     </div>
 
     <div class="nav-group-label">Leads</div>
@@ -796,47 +791,40 @@
 
 
     <section class="view" id="view-work">
-      <!-- Unified Work Hub (List / Dashboard / Categories / Kanban / Workload / Reports / Legacy) -->
+      <!-- Unified Work Hub -->
       <div id="workHubPage">
-        <div class="page-head work-hub-head">
+        <div class="view-header">
           <div>
-            <h1 id="workViewTitle">Work Hub</h1>
-            <p id="workViewSubtitle">Package Work · Single / One-Time Work · Internal Agency Work</p>
+            <h1 id="workViewTitle">All Work</h1>
+            <p class="view-subtitle" id="workViewSubtitle">Manage all work items across every category and workflow stage.</p>
           </div>
           <div class="page-head-actions work-head-actions">
-            <button type="button" class="btn btn-outline btn-sm" id="workAddInternalBtn"><i class="fa-solid fa-plus"></i> Internal Work</button>
-            <button type="button" class="btn btn-primary" id="workAddSingleBtn"><i class="fa-solid fa-plus"></i> Single Work</button>
+            <button type="button" class="btn btn-outline btn-sm" id="workPkgAddSmBtn" hidden><i class="fa-solid fa-plus"></i> Social Media Handling</button>
+            <button type="button" class="btn btn-primary" id="workPkgAddPostBtn" hidden><i class="fa-solid fa-plus"></i> Post Package</button>
+            <button type="button" class="btn btn-primary" id="workAddSingleBtn"><i class="fa-solid fa-plus"></i> Add Work</button>
             <button type="button" class="btn btn-primary" id="workAddBtn" hidden><i class="fa-solid fa-plus"></i> Add Work</button>
           </div>
         </div>
 
-        <div class="work-tabs work-engine-tabs" id="workTabs">
-          <button type="button" class="work-tab active" data-worktab="dashboard"><i class="fa-solid fa-gauge"></i> Dashboard</button>
-          <button type="button" class="work-tab" data-worktab="all"><i class="fa-solid fa-layer-group"></i> All Work</button>
-          <button type="button" class="work-tab" data-worktab="package"><i class="fa-solid fa-boxes-stacked"></i> Package Work</button>
-          <button type="button" class="work-tab" data-worktab="single"><i class="fa-solid fa-wand-magic-sparkles"></i> Single Work</button>
-          <button type="button" class="work-tab" data-worktab="internal"><i class="fa-solid fa-building-user"></i> Internal Work</button>
-          <button type="button" class="work-tab" data-worktab="mine"><i class="fa-solid fa-user-check"></i> My Work</button>
-          <button type="button" class="work-tab" data-worktab="workload"><i class="fa-solid fa-users-gear"></i> Team Workload</button>
-          <button type="button" class="work-tab" data-worktab="kanban"><i class="fa-solid fa-table-columns"></i> Kanban</button>
-          <button type="button" class="work-tab" data-worktab="reports"><i class="fa-solid fa-chart-pie"></i> Reports</button>
-          <button type="button" class="work-tab" data-worktab="festival"><i class="fa-solid fa-gift"></i> 64 Festival Posts</button>
+        <div class="pk-tabs work-engine-tabs" id="workTabs">
+          <button type="button" class="pk-tab work-tab active" data-worktab="all">All Work</button>
+          <button type="button" class="pk-tab work-tab" data-worktab="mine">My Work</button>
+          <button type="button" class="pk-tab work-tab" data-worktab="workload">Team Workload</button>
+          <button type="button" class="pk-tab work-tab" data-worktab="reports">Reports</button>
         </div>
 
         <!-- Unified Engine Container -->
         <div id="workEngineContainer">
-          <div id="workSummary" class="work-summary-grid"></div>
-          <div class="card work-panel" id="workEngineFilterCard" hidden>
+          <div id="workSummary" class="we-kpi-grid"></div>
+          <div class="card we-filter-card" id="workEngineFilterCard" hidden>
             <div class="work-engine-toolbar">
-              <div class="toolbar-search"><i class="fa-solid fa-magnifying-glass"></i><input id="weSearch" placeholder="Search Work ID, client name, title…"></div>
+              <div class="toolbar-search"><i class="fa-solid fa-magnifying-glass"></i><input id="weSearch" placeholder="Search Work ID, client, title…"></div>
               <select id="weCategoryFilter"><option value="all">All Categories</option><option value="package">Package Work</option><option value="single">Single Work</option><option value="internal">Internal Work</option></select>
               <select id="weClientFilter"><option value="all">All Clients</option></select>
               <select id="weAssigneeFilter"><option value="all">All Members</option></select>
               <select id="weStatusFilter"><option value="all">All Stages</option><option>Brief Received</option><option>Assigned</option><option>Designing / Editing</option><option>Internal Review</option><option>Client Review</option><option>Revision</option><option>Approved</option><option>Delivered</option><option value="overdue">Overdue Only</option></select>
-              <select id="wePriorityFilter"><option value="all">All Priorities</option><option>Urgent</option><option>High</option><option>Medium</option><option>Low</option></select>
-              <input type="date" id="weDateFrom" title="From Date" />
-              <input type="date" id="weDateTo" title="To Date" />
               <button type="button" class="btn btn-ghost btn-sm" id="weResetFilters" title="Reset filters"><i class="fa-solid fa-rotate-left"></i></button>
+              <button type="button" class="task-view-toggle-btn we-view-toggle" id="weViewToggleBtn" title="Switch to Kanban view" aria-label="List view (click for Kanban view)"><i class="fa-solid fa-list"></i></button>
             </div>
           </div>
           <div id="workEngineBody"></div>
@@ -940,11 +928,11 @@
               <label>Description / Brief</label>
               <textarea id="weDescription" rows="3" placeholder="Design requirements, dimensions, copy, CTA, references…"></textarea>
             </div>
-            <div class="form-group">
+            <div class="form-group" id="weCanvaWrap">
               <label>Canva Link</label>
               <input type="url" id="weCanvaLink" placeholder="https://www.canva.com/design/…" />
             </div>
-            <div class="form-group">
+            <div class="form-group" id="weDriveWrap">
               <label>Google Drive Link</label>
               <input type="url" id="weDriveLink" placeholder="https://drive.google.com/…" />
             </div>
@@ -953,7 +941,7 @@
               <input type="file" id="weRefFilesInput" multiple accept="image/*,.pdf,.mp4,.mov,.zip,.docx,.xlsx,.txt" />
               <div id="weRefFilesPreview" class="we-ref-preview"></div>
             </div>
-            <div class="form-group full">
+            <div class="form-group full" id="weInternalNotesWrap">
               <label>Internal Notes</label>
               <textarea id="weInternalNotes" rows="2" placeholder="Team-only instructions or production notes…"></textarea>
             </div>
@@ -1605,18 +1593,27 @@
     </div>
     <form id="paymentForm" class="modal-body">
       <input type="hidden" id="paymentId" />
+      <input type="hidden" id="fClientId" />
       <div class="form-grid">
+        <div class="form-group full" id="fQuickClientGroup">
+          <label>Quick Fill from Client / Business <span class="we-id-tag" id="fClientIdBadge" hidden></span></label>
+          <select id="fClientQuickPick">
+            <option value="">Search or select existing business / client…</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Business Name</label>
+          <input type="text" id="fBusinessName" list="payBusinessList" placeholder="Type business name to auto-fill…" autocomplete="off" />
+          <datalist id="payBusinessList"></datalist>
+        </div>
         <div class="form-group">
           <label>Client Name *</label>
-          <input type="text" id="fClientName" required />
+          <input type="text" id="fClientName" list="payClientList" required autocomplete="off" />
+          <datalist id="payClientList"></datalist>
         </div>
         <div class="form-group">
           <label>Mobile Number *</label>
           <input type="tel" id="fMobile" required pattern="[0-9+\-\s]{7,15}" />
-        </div>
-        <div class="form-group">
-          <label>Business Name</label>
-          <input type="text" id="fBusinessName" />
         </div>
         <div class="form-group">
           <label>Instagram ID</label>
@@ -2517,6 +2514,215 @@
 <!-- Invoice Print Area (hidden, used only when printing) -->
 <div id="invoicePrintArea" class="invoice-print-area"></div>
 
+<!-- Packages Hub: 2-Card Type Chooser Modal -->
+<div class="modal-overlay" id="pkgTypePickerOverlay" hidden>
+  <div class="modal pkh-picker-modal">
+    <div class="modal-head">
+      <div>
+        <h2>Select Package Type</h2>
+        <p class="modal-subtitle">Choose the package structure to configure deliverables &amp; billing.</p>
+      </div>
+      <button type="button" class="icon-btn" id="closePkgTypePicker"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="pkh-type-cards">
+        <button type="button" class="pkh-type-card" data-pkh-choose="PostReel">
+          <div class="pkh-type-ico post"><i class="fa-solid fa-pen-ruler"></i></div>
+          <div class="pkh-type-copy">
+            <strong>Post Package</strong>
+            <p>Fixed monthly deliverables bundle — Posts, Reels, Stories &amp; Festival Posts with slot tracking.</p>
+            <div class="pkh-type-tags">
+              <span>Posts / Reels</span><span>Stories</span><span>Auto Slots</span>
+            </div>
+          </div>
+          <i class="fa-solid fa-arrow-right pkh-type-arrow"></i>
+        </button>
+
+        <button type="button" class="pkh-type-card" data-pkh-choose="Management">
+          <div class="pkh-type-ico social"><i class="fa-solid fa-share-nodes"></i></div>
+          <div class="pkh-type-copy">
+            <strong>Social Media Handling</strong>
+            <p>Monthly account retainer — multi-platform publishing, content calendar, shoots &amp; Meta Ads.</p>
+            <div class="pkh-type-tags">
+              <span>IG · FB · YT</span><span>Monthly Targets</span><span>Ads &amp; Insights</span>
+            </div>
+          </div>
+          <i class="fa-solid fa-arrow-right pkh-type-arrow"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Packages Hub: Adaptive Add / Edit Package Modal (Post Package | Social Media Handling) -->
+<div class="modal-overlay" id="pkgSmartModalOverlay" hidden>
+  <div class="modal modal-lg pkh-smart-modal">
+    <div class="modal-head">
+      <div>
+        <h2 id="pksModalTitle">Add Package</h2>
+        <p class="modal-subtitle" id="pksModalSubtitle">Fill package details &amp; deliverables.</p>
+      </div>
+      <button type="button" class="icon-btn" id="closePksModal"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form class="modal-body" id="pksForm">
+      <input type="hidden" id="pksEditId" />
+      <input type="hidden" id="pksType" value="PostReel" />
+      <input type="hidden" id="pksClientId" />
+
+      <div class="we-cat-switch" id="pksTypeSwitch">
+        <button type="button" class="we-cat-pill active" data-pks-type="PostReel"><i class="fa-solid fa-pen-ruler"></i> Post Package</button>
+        <button type="button" class="we-cat-pill" data-pks-type="Management"><i class="fa-solid fa-share-nodes"></i> Social Media Handling</button>
+      </div>
+
+      <div class="pkh-sec-label">1. Client Details <span class="we-id-tag" id="pksClientIdBadge" hidden></span></div>
+      <div class="form-grid">
+        <div class="form-group full">
+          <label>Quick Select Business / Client</label>
+          <select id="pksClientQuick">
+            <option value="">Search or choose client… (or enter new below)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Business Name</label>
+          <input type="text" id="pksBusinessName" list="pksBusinessList" placeholder="Type business name to auto-fill…" autocomplete="off" />
+          <datalist id="pksBusinessList"></datalist>
+        </div>
+        <div class="form-group">
+          <label>Client Name *</label>
+          <input type="text" id="pksClientName" required placeholder="e.g. Aarav Modi" />
+        </div>
+        <div class="form-group">
+          <label>Mobile Number *</label>
+          <input type="tel" id="pksMobile" required pattern="[0-9+\-\s]{7,15}" placeholder="10-digit mobile" />
+        </div>
+        <div class="form-group">
+          <label>Instagram Handle</label>
+          <input type="text" id="pksInstagram" placeholder="@handle" />
+        </div>
+      </div>
+
+      <div class="pkh-sec-label">2. Package &amp; Schedule</div>
+      <div class="form-grid">
+        <div class="form-group full">
+          <label>Package Name *</label>
+          <input type="text" id="pksName" required placeholder="e.g. Monthly Gold Post Pack / Instagram Full Handling" />
+        </div>
+        <div class="form-group">
+          <label>Billing Cycle</label>
+          <select id="pksCycle">
+            <option value="Monthly">Monthly</option>
+            <option value="Quarterly">Quarterly</option>
+            <option value="One-Time">One-Time</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Status</label>
+          <select id="pksStatus">
+            <option value="Active">Active</option>
+            <option value="On Hold">On Hold</option>
+            <option value="Completed">Completed</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Start Date *</label>
+          <input type="date" id="pksStart" required />
+        </div>
+        <div class="form-group">
+          <label>End Date / Renewal Date</label>
+          <input type="date" id="pksEnd" />
+        </div>
+        <div class="form-group" id="pksAmountGroup">
+          <label>Package Amount (₹) <span class="muted">(0 = Free)</span></label>
+          <input type="number" id="pksAmount" min="0" step="1" placeholder="0" value="0" />
+        </div>
+        <div class="form-group">
+          <label>Account Manager</label>
+          <input type="text" id="pksManager" placeholder="e.g. Jay Kodavla" />
+        </div>
+      </div>
+
+      <!-- POST PACKAGE SPECIFIC BUILDER -->
+      <div id="pksPostBuilder" class="pkh-builder-card">
+        <div class="pkh-builder-head">
+          <div>
+            <h4>Post Package Deliverables</h4>
+            <p class="muted">Specify deliverables included — individual work slots auto-generate cleanly.</p>
+          </div>
+          <span class="pkh-total-pill" id="pksPostTotalPill">Total: 0 Deliverables</span>
+        </div>
+        <div class="pkh-deliv-grid">
+          <div class="pkh-deliv-box">
+            <label><i class="fa-regular fa-image"></i> Posts</label>
+            <div class="pkh-deliv-inputs">
+              <input type="number" id="pksPostsCount" min="0" value="12" />
+              <select id="pksPostsCycle"><option value="Month">/ Month</option><option value="Week">/ Week</option><option value="Package">Total</option></select>
+            </div>
+          </div>
+          <div class="pkh-deliv-box">
+            <label><i class="fa-solid fa-film"></i> Reels</label>
+            <div class="pkh-deliv-inputs">
+              <input type="number" id="pksReelsCount" min="0" value="4" />
+              <select id="pksReelsCycle"><option value="Month">/ Month</option><option value="Week">/ Week</option><option value="Package">Total</option></select>
+            </div>
+          </div>
+          <div class="pkh-deliv-box">
+            <label><i class="fa-solid fa-mobile-screen"></i> Stories</label>
+            <div class="pkh-deliv-inputs">
+              <input type="number" id="pksStoriesCount" min="0" value="4" />
+              <select id="pksStoriesCycle"><option value="Month">/ Month</option><option value="Week">/ Week</option><option value="Package">Total</option></select>
+            </div>
+          </div>
+          <div class="pkh-deliv-box">
+            <label><i class="fa-solid fa-gift"></i> Festival Posts</label>
+            <div class="pkh-deliv-inputs">
+              <input type="number" id="pksFestCount" min="0" value="0" />
+              <select id="pksFestCycle"><option value="Month">/ Month</option><option value="Package">Total</option></select>
+            </div>
+          </div>
+        </div>
+        <label class="pkh-auto-chk">
+          <input type="checkbox" id="pksAutoGen" checked />
+          <span>Automatically generate non-duplicate deliverable work items when Active</span>
+        </label>
+      </div>
+
+      <!-- SOCIAL MEDIA HANDLING SPECIFIC BUILDER -->
+      <div id="pksSocialBuilder" class="pkh-builder-card" hidden>
+        <div class="pkh-builder-head">
+          <div>
+            <h4>Social Media Handling Scope &amp; Platforms</h4>
+            <p class="muted">Select platforms &amp; set monthly publishing targets per channel.</p>
+          </div>
+          <span class="pkh-total-pill" id="pksSmTotalPill">0 Posts · 0 Reels · 0 Stories / mo</span>
+        </div>
+        <div class="pkh-scope-row" id="pksScopeRow"></div>
+        <div class="pkh-plat-chips" id="pksPlatChips"></div>
+        <div id="pksPlatMatrix"></div>
+        <div class="pkh-ads-toggle-wrap">
+          <label class="pkh-auto-chk">
+            <input type="checkbox" id="pksAdsIncluded" />
+            <span><b>Ads &amp; Boost Management Included</b> (Meta / Reel Boosts)</span>
+          </label>
+          <div class="form-grid pkh-ads-fields" id="pksAdsFields" hidden>
+            <div class="form-group"><label>Monthly Client Ad Budget (₹)</label><input type="number" id="pksClientAdBudget" min="0" value="0" /></div>
+            <div class="form-group"><label>Agency Ad Management Fee (₹)</label><input type="number" id="pksAgencyAdFee" min="0" value="0" /></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-group full" style="margin-top:12px">
+        <label>Notes / Guidelines</label>
+        <textarea id="pksNotes" rows="2" placeholder="Brand tone, deliverables notes, posting days…"></textarea>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="cancelPksModal">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="savePksBtn"><i class="fa-solid fa-check"></i> Save Package</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- Toast Container -->
 <div class="toast-container" id="toastContainer"></div>
 
@@ -2525,6 +2731,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js"></script>
-<script src="script.js?v=23"></script>
+<script src="script.js?v=31"></script>
 </body>
 </html>

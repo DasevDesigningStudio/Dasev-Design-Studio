@@ -50,7 +50,7 @@
     // Global "Add" flow (from the Clients main tab, before any client is open)
     addFlowTarget: null,        // null | "onetime" | "postreel" | "management" — what to open once a client is picked
     addFlowFromGlobal: false,   // true while the package type picker was opened from the global Add flow
-    workTab: "production", workRows: [], workSummary: null, workEditing: null, workCycles: [], socialPackages: [], socialDashboard: null, socialMonth: new Date().toISOString().slice(0,7), socialTab: "overview", socialPackageId: null
+    workTab: "all", workRows: [], workSummary: null, workEditing: null, workCycles: [], socialPackages: [], socialDashboard: null, socialMonth: new Date().toISOString().slice(0,7), socialTab: "overview", socialPackageId: null
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -204,6 +204,8 @@
       return api(`/api/work-engine/deliverables${q.toString() ? `?${q.toString()}` : ""}`);
     },
     workEngineGenerateDeliverables: (pkgId) => api(`/api/work-engine/packages/${encodeURIComponent(pkgId)}/generate-deliverables`, { method: "POST" }),
+    workEnginePackagesDashboard: () => api("/api/work-engine/packages/dashboard"),
+    workEngineRenewPackage: (pkgId, data = {}) => api(`/api/work-engine/packages/${encodeURIComponent(pkgId)}/renew`, { method: "POST", body: JSON.stringify(data) }),
     workEngineUpdateDeliverable: (id, data) => api(`/api/work-engine/deliverables/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) }),
     workEngineAddPayment: (id, data) => api(`/api/work-engine/items/${encodeURIComponent(id)}/payments`, { method: "POST", body: JSON.stringify(data) }),
     workEngineReports: (params = {}) => {
@@ -388,9 +390,10 @@
 
     $$(".nav-item[data-view]").forEach((nav) => {
       if (view === "work") {
-        const sub = arg || "dashboard";
+        const sub = (!arg || arg === "dashboard") ? "all" : arg;
         const href = (nav.getAttribute("href") || "").replace(/^#/, "");
-        const matchSub = href === `work/${sub}` || (!["festival","all","single","package","internal","dashboard","mine","workload","kanban","reports"].includes(sub) && href === "work/all");
+        const knownSub = ["festival","all","single","package","internal","mine","workload","kanban","reports","social","production","shoots","designs"];
+        const matchSub = href === `work/${sub}` || (!knownSub.includes(sub) && href === "work/all");
         nav.classList.toggle("active", nav.dataset.view === "work" && matchSub);
       } else {
         nav.classList.toggle("active", nav.dataset.view === view);
@@ -1604,20 +1607,90 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     else $("#fStatus").value = "Partial";
   }
 
-  function openPaymentModal(id = null) {
+  function paymentClientDirectory() {
+    const map = new Map();
+    const put = (rec) => {
+      if (!rec) return;
+      const cid = String(rec.clientId || rec.clientKey || "").trim();
+      const cname = String(rec.clientName || "").trim();
+      const biz = String(rec.businessName || "").trim();
+      const mob = String(rec.mobile || rec.clientMobile || "").trim();
+      const ig = String(rec.instagram || "").trim();
+      if (!cname && !biz && !mob) return;
+      const key = cid || (mob ? `m:${mob}` : `n:${(biz || cname).toLowerCase()}`);
+      const prev = map.get(key) || { key, clientId: cid, clientName: "", businessName: "", mobile: "", instagram: "" };
+      if (cid && !prev.clientId) prev.clientId = cid;
+      if (cname) prev.clientName = cname;
+      if (biz) prev.businessName = biz;
+      if (mob) prev.mobile = mob;
+      if (ig) prev.instagram = ig;
+      map.set(key, prev);
+    };
+    (state.payments || []).forEach(put);
+    (state.clients || []).forEach(put);
+    return [...map.values()].sort((a, b) => (a.businessName || a.clientName).localeCompare(b.businessName || b.clientName));
+  }
+
+  function applyPaymentClientMatch(rec) {
+    if (!rec) return;
+    if ($("#fClientId")) $("#fClientId").value = rec.clientId || "";
+    const badge = $("#fClientIdBadge");
+    if (badge) {
+      badge.textContent = rec.clientId || "";
+      badge.hidden = !rec.clientId;
+    }
+    if (rec.businessName && $("#fBusinessName")) $("#fBusinessName").value = rec.businessName;
+    if (rec.clientName && $("#fClientName")) $("#fClientName").value = rec.clientName;
+    if (rec.mobile && $("#fMobile")) $("#fMobile").value = rec.mobile;
+    if (rec.instagram && $("#fInstagram")) $("#fInstagram").value = rec.instagram;
+  }
+
+  function populatePaymentClientAutocomplete() {
+    const dir = paymentClientDirectory();
+    const sel = $("#fClientQuickPick");
+    if (sel) {
+      sel.innerHTML = `<option value="">Search or select existing business / client…</option>` + dir.map((c) => {
+        const main = c.businessName ? `${c.businessName} — ${c.clientName || c.mobile}` : (c.clientName || c.mobile);
+        const sub = [c.clientId, c.mobile, c.instagram].filter(Boolean).join(" · ");
+        return `<option value="${escapeHtml(c.key)}">${escapeHtml(main)}${sub ? ` (${escapeHtml(sub)})` : ""}</option>`;
+      }).join("");
+    }
+    const bizList = $("#payBusinessList");
+    if (bizList) {
+      const seen = new Set();
+      bizList.innerHTML = dir.filter((c) => c.businessName && !seen.has(c.businessName.toLowerCase()) && seen.add(c.businessName.toLowerCase()))
+        .map((c) => `<option value="${escapeHtml(c.businessName)}">${escapeHtml([c.clientName, c.mobile, c.clientId].filter(Boolean).join(" · "))}</option>`).join("");
+    }
+    const clientList = $("#payClientList");
+    if (clientList) {
+      const seen = new Set();
+      clientList.innerHTML = dir.filter((c) => c.clientName && !seen.has(c.clientName.toLowerCase()) && seen.add(c.clientName.toLowerCase()))
+        .map((c) => `<option value="${escapeHtml(c.clientName)}">${escapeHtml([c.businessName, c.mobile, c.clientId].filter(Boolean).join(" · "))}</option>`).join("");
+    }
+  }
+
+  async function openPaymentModal(id = null) {
     state.editingPaymentId = id;
     const overlay = $("#paymentModalOverlay");
     const title = $("#paymentModalTitle");
     const form = $("#paymentForm");
     form.reset();
+    if ($("#fClientId")) $("#fClientId").value = "";
+    if ($("#fClientIdBadge")) { $("#fClientIdBadge").textContent = ""; $("#fClientIdBadge").hidden = true; }
 
     populateCategorySelects();
+    if (!state.clients?.length && can("clients")) {
+      try { state.clients = await Api.getClients("all"); } catch (_) {}
+    }
+    populatePaymentClientAutocomplete();
 
     if (id) {
       const payment = state.payments.find((p) => p.id === id);
       if (!payment) return;
       title.textContent = "Edit Payment";
       $("#paymentId").value = payment.id;
+      if ($("#fClientId")) $("#fClientId").value = payment.clientId || "";
+      if ($("#fClientIdBadge") && payment.clientId) { $("#fClientIdBadge").textContent = payment.clientId; $("#fClientIdBadge").hidden = false; }
       $("#fClientName").value = payment.clientName || "";
       $("#fMobile").value = payment.mobile || "";
       $("#fBusinessName").value = payment.businessName || "";
@@ -1631,9 +1704,11 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       $("#fStatus").value = payment.status || "Pending";
       $("#fDueDate").value = payment.dueDate || "";
       $("#fNotes").value = payment.notes || "";
+      if ($("#fQuickClientGroup")) $("#fQuickClientGroup").hidden = true;
     } else {
       title.textContent = "Add Payment";
       $("#paymentId").value = "";
+      if ($("#fQuickClientGroup")) $("#fQuickClientGroup").hidden = false;
       $("#fDate").value = new Date().toISOString().slice(0, 10);
       $("#fPaidAmount").value = 0;
       $("#fPendingAmount").value = 0;
@@ -1649,7 +1724,9 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   function collectPaymentFormData() {
+    const cid = $("#fClientId") ? $("#fClientId").value.trim() : "";
     return {
+      ...(cid ? { clientId: cid } : {}),
       clientName: $("#fClientName").value.trim(),
       mobile: $("#fMobile").value.trim(),
       businessName: $("#fBusinessName").value.trim(),
@@ -1682,6 +1759,24 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       if (e.target.id === "paymentModalOverlay") closePaymentModal();
     });
 
+    $("#fClientQuickPick")?.addEventListener("change", (e) => {
+      const key = e.target.value;
+      if (!key) return;
+      const match = paymentClientDirectory().find((c) => c.key === key);
+      if (match) applyPaymentClientMatch(match);
+    });
+
+    const matchByBusinessOrName = (field, value) => {
+      const q = String(value || "").trim().toLowerCase();
+      if (!q) return;
+      const dir = paymentClientDirectory();
+      const exact = dir.find((c) => String(c[field] || "").trim().toLowerCase() === q);
+      if (exact) applyPaymentClientMatch(exact);
+    };
+    $("#fBusinessName")?.addEventListener("change", (e) => matchByBusinessOrName("businessName", e.target.value));
+    $("#fBusinessName")?.addEventListener("input", (e) => matchByBusinessOrName("businessName", e.target.value));
+    $("#fClientName")?.addEventListener("change", (e) => matchByBusinessOrName("clientName", e.target.value));
+
     $("#fTotalAmount").addEventListener("input", recalcPendingAmount);
     $("#fPaidAmount").addEventListener("input", recalcPendingAmount);
 
@@ -1708,9 +1803,15 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   /* ------------------------------------------------------------------ */
   /* Confirmation dialog                                                */
   /* ------------------------------------------------------------------ */
-  function openConfirm(title, message, action) {
+  function openConfirm(title, message, action, okLabel = "Delete", isPrimary = false) {
     $("#confirmTitle").textContent = title;
     $("#confirmMessage").textContent = message;
+    const okBtn = $("#confirmOkBtn");
+    if (okBtn) {
+      okBtn.textContent = okLabel || "Delete";
+      okBtn.classList.toggle("btn-danger", !isPrimary);
+      okBtn.classList.toggle("btn-primary", !!isPrimary);
+    }
     state.confirmAction = action;
     $("#confirmOverlay").hidden = false;
   }
@@ -5048,7 +5149,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   async function renderSocialManagement(){
     const box=$("#workList"); if(!box)return;
     const view=$("#view-work"); view?.classList.add("social-mode");
-    const head=view?.querySelector(".page-head");
+    const head=view?.querySelector(".view-header, .page-head");
     if(head){ head.querySelector("h1").textContent="Social Media Management"; head.querySelector("p").textContent="Client-wise package tracking, content, publishing, ads & performance"; }
     const addBtn=$("#workAddBtn"); if(addBtn){ addBtn.innerHTML='<i class="fa-solid fa-plus"></i> Add Package'; addBtn.onclick=()=>openManagementPackageModal(null); }
     $("#workTabs")?.classList.add("social-hidden");
@@ -5067,7 +5168,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   function renderSocialPackageList(){
     const box=$("#workList"); if(!box)return;
     const list=state.socialPackages||[]; const active=list.filter(x=>x.status==="Active").length; const reels=list.reduce((n,x)=>n+(x.stats?.reels?.published||0),0),posts=list.reduce((n,x)=>n+(x.stats?.posts?.published||0),0),stories=list.reduce((n,x)=>n+(x.stats?.stories?.published||0),0),boosts=list.reduce((n,x)=>n+(x.stats?.boosted||0),0),spend=list.reduce((n,x)=>n+(x.stats?.adSpend||0),0);
-    $("#workSummary").innerHTML=`<div class="work-summary-card smc"><div class="lbl">Active Clients</div><div class="num">${active}</div><div class="work-sub">${list.length} management packages</div></div><div class="work-summary-card smc"><div class="lbl">Total Reels</div><div class="num">${reels}</div><div class="work-sub">Published this month</div></div><div class="work-summary-card smc"><div class="lbl">Total Posts</div><div class="num">${posts}</div><div class="work-sub">Published this month</div></div><div class="work-summary-card smc"><div class="lbl">Total Stories</div><div class="num">${stories}</div><div class="work-sub">Published this month</div></div><div class="work-summary-card smc"><div class="lbl">Boosts & Ad Spend</div><div class="num">${boosts}</div><div class="work-sub">${smFmt(spend)} spent</div></div>`;
+    ($("#workLegacySummary") || $("#workSummary")).innerHTML=`<div class="work-summary-card smc"><div class="lbl">Active Clients</div><div class="num">${active}</div><div class="work-sub">${list.length} management packages</div></div><div class="work-summary-card smc"><div class="lbl">Total Reels</div><div class="num">${reels}</div><div class="work-sub">Published this month</div></div><div class="work-summary-card smc"><div class="lbl">Total Posts</div><div class="num">${posts}</div><div class="work-sub">Published this month</div></div><div class="work-summary-card smc"><div class="lbl">Total Stories</div><div class="num">${stories}</div><div class="work-sub">Published this month</div></div><div class="work-summary-card smc"><div class="lbl">Boosts & Ad Spend</div><div class="num">${boosts}</div><div class="work-sub">${smFmt(spend)} spent</div></div>`;
     if ($("#workStageFilter")) $("#workStageFilter").innerHTML=`<option value="all">All Status</option><option value="Active">Active</option><option value="Paused">Paused</option>`;
     if ($("#workSearch")) $("#workSearch").placeholder="Search client, package, content...";
     box.innerHTML=`<div class="sm-package-toolbar"><div><h2>Clients & Packages</h2><p>Select a management package to open complete monthly tracking.</p></div><div class="sm-month"><label>Month</label><input id="smMonthPicker" type="month" value="${state.socialMonth}"></div></div><div class="sm-empty-workspace"><div class="sm-list-only">${smPackageSidebar(list)}</div><div class="sm-no-selection"><div class="sm-no-selection-icon"><i class="fa-solid fa-share-nodes"></i></div><h2>Select a Client Package</h2><p>Choose a management package from the left to track reels, posts, stories, shoots, ads and performance.</p></div></div>`;
@@ -5077,7 +5178,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
 
   function renderSocialPackageDashboard(){
     const d=state.socialDashboard||{},p=d.package||{},c=d.cycle||{},s=d.stats||{},tab=state.socialTab; const items=c.contentItems||[], ads=c.adCampaigns||[];
-    $("#workSummary").innerHTML=`<div class="work-summary-card"><div class="lbl">Total Reels</div><div class="num">${s.reels?.created||0} / ${s.reels?.total||0}</div><div class="work-sub">${s.reels?.published||0} published</div></div><div class="work-summary-card"><div class="lbl">Total Posts</div><div class="num">${s.posts?.created||0} / ${s.posts?.total||0}</div><div class="work-sub">${s.posts?.published||0} published</div></div><div class="work-summary-card"><div class="lbl">Total Stories</div><div class="num">${s.stories?.created||0} / ${s.stories?.total||0}</div><div class="work-sub">${s.stories?.published||0} published</div></div><div class="work-summary-card"><div class="lbl">Total Boosts</div><div class="num">${s.boosted||0}</div><div class="work-sub">${smFmt(s.adSpend||0)} spent</div></div>`;
+    ($("#workLegacySummary") || $("#workSummary")).innerHTML=`<div class="work-summary-card"><div class="lbl">Total Reels</div><div class="num">${s.reels?.created||0} / ${s.reels?.total||0}</div><div class="work-sub">${s.reels?.published||0} published</div></div><div class="work-summary-card"><div class="lbl">Total Posts</div><div class="num">${s.posts?.created||0} / ${s.posts?.total||0}</div><div class="work-sub">${s.posts?.published||0} published</div></div><div class="work-summary-card"><div class="lbl">Total Stories</div><div class="num">${s.stories?.created||0} / ${s.stories?.total||0}</div><div class="work-sub">${s.stories?.published||0} published</div></div><div class="work-summary-card"><div class="lbl">Total Boosts</div><div class="num">${s.boosted||0}</div><div class="work-sub">${smFmt(s.adSpend||0)} spent</div></div>`;
     $("#workSearch").placeholder="Search content, campaign…"; $("#workStageFilter").innerHTML=`<option value="all">All Status</option><option>Planned</option><option>Editing</option><option>Approval</option><option>Scheduled</option><option>Published</option><option>Boosted</option>`;
     const perf=c.performance||{};
     const list=state.socialPackages||[];
@@ -5102,7 +5203,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   async function smSavePerformance(){const c=state.socialDashboard?.cycle;if(!c)return;const d={};["reach","impressions","messages","leads","profileVisits","engagements"].forEach(k=>d[k]=Number($("#perf_"+k)?.value)||0);await Api.updateSMPerformance(c.id,d);state.socialDashboard=await Api.getSMDashboard(state.socialPackageId,state.socialMonth);renderSocialPackageDashboard();showToast("Performance updated","success");}
   async function smAddCycle(){const d=prompt("Month (YYYY-MM)");if(!d)return;const p=state.socialDashboard?.package||{};try{await Api.createSMCycle(p.id,{monthKey:d,targets:p.platforms?.reduce((a,x)=>({posts:a.posts+Number(x.posts)||0,reels:a.reels+Number(x.reels)||0,stories:a.stories+Number(x.stories)||0,shoots:0}),{posts:0,reels:0,stories:0,shoots:0})||{posts:0,reels:0,stories:0,shoots:0},clientAdBudget:0,agencyAdFee:0});state.socialMonth=d;state.socialDashboard=await Api.getSMDashboard(p.id,d);renderSocialPackageDashboard();showToast("Monthly cycle created","success");}catch(e){showToast(e.message,"error");}}
 
-  const WE_ENGINE_TABS = new Set(["dashboard", "all", "package", "single", "internal", "mine", "workload", "kanban", "reports"]);
+  const WE_ENGINE_TABS = new Set(["all", "package", "single", "internal", "mine", "workload", "kanban", "reports"]);
   const WE_LEGACY_TABS = new Set(["production", "social", "shoots", "designs", "festival"]);
 
   async function renderWorkView(arg = "") {
@@ -5116,24 +5217,43 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     $("#workDetailPage").hidden = true;
     $("#workHubPage").hidden = false;
 
-    const chosen = arg || (state.workTab && (WE_ENGINE_TABS.has(state.workTab) || WE_LEGACY_TABS.has(state.workTab)) ? state.workTab : "dashboard");
-    state.workTab = chosen;
-    $$(".work-tab").forEach((b) => b.classList.toggle("active", b.dataset.worktab === state.workTab));
+    const chosen = arg && arg !== "dashboard" ? arg : "all";
+    state.workTab = chosen === "kanban" ? "all" : chosen;
+    if (chosen === "kanban") WE.layout = "kanban";
 
     const isLegacy = WE_LEGACY_TABS.has(state.workTab);
+    const hideHubTabs = isLegacy || ["single", "package", "internal"].includes(state.workTab);
+    $("#workTabs").hidden = hideHubTabs;
+    $$(".work-tab").forEach((b) => b.classList.toggle("active", b.dataset.worktab === state.workTab));
+
+    const isPkgTab = state.workTab === "package";
+    const canCreatePkg = canAction("payments", "create") || canAction("work", "create");
     $("#workEngineContainer").hidden = isLegacy;
     $("#workLegacyContainer").hidden = !isLegacy;
-    $("#workAddSingleBtn").hidden = isLegacy || !canAction("work", "create");
-    $("#workAddInternalBtn").hidden = isLegacy || !canAction("work", "create");
+    $("#workAddSingleBtn").hidden = isLegacy || (isPkgTab ? !canCreatePkg : !canAction("work", "create"));
+    if ($("#workPkgAddSmBtn")) $("#workPkgAddSmBtn").hidden = true;
+    if ($("#workPkgAddPostBtn")) $("#workPkgAddPostBtn").hidden = true;
     $("#workAddBtn").hidden = !isLegacy;
 
     if (!isLegacy) {
       $("#workViewTitle").textContent = ({
-        dashboard: "Work Dashboard", all: "All Work", package: "Package Work & Deliverables",
+        all: "All Work", package: "Packages",
         single: "Single / One-Time Work", internal: "Internal / Agency Work",
-        mine: "My Work", workload: "Team Workload", kanban: "Work Kanban Board", reports: "Work Reports"
-      })[state.workTab] || "Work Hub";
-      $("#workViewSubtitle").textContent = "Package Work · Single / One-Time Work · Internal Agency Work";
+        mine: "My Work", workload: "Team Workload", reports: "Work Reports"
+      })[state.workTab] || "All Work";
+      $("#workViewSubtitle").textContent = ({
+        all: "Manage all work items across every category and workflow stage.",
+        package: "Packages Dashboard · Post Packages · Social Media Handling.",
+        single: "One-time client posts, reels, banners, logos, and edits.",
+        internal: "Internal agency branding, website, portfolio, and SOP projects.",
+        mine: "Tasks and work items assigned directly to you.",
+        workload: "Active workload and deadlines across your team.",
+        reports: "Work volume, completion, and overdue analytics."
+      })[state.workTab] || "Package Work · Single Work · Internal Work";
+      if (isPkgTab) syncPkgHeaderAction();
+      else if ($("#workAddSingleBtn")) {
+        $("#workAddSingleBtn").innerHTML = `<i class="fa-solid fa-plus"></i> ${state.workTab === "internal" ? "Add Internal Work" : "Add Work"}`;
+      }
       await renderWorkEngineView(state.workTab);
       return;
     }
@@ -5215,7 +5335,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     const sel=$("#workStageFilter"), search=$("#workSearch");
     if(state.workTab!=="social"){ const ab=$("#workAddBtn"); if(ab) ab.onclick=null; }
     if(state.workTab==="festival"){
-      const head=$("#view-work")?.querySelector(".page-head");
+      const head=$("#view-work")?.querySelector(".view-header, .page-head");
       if(head){ head.querySelector("h1").textContent="64 Festival Posts"; head.querySelector("p").textContent="Lead → Interested → Details → Demo → Payment → 64 Posts"; }
       const ab=$("#workAddBtn"); if(ab) ab.innerHTML='<i class="fa-solid fa-plus"></i> New Order';
       if(sel && !sel.dataset.fest){ sel.innerHTML='<option value="all">All Stages</option>'+FEST_STAGES.concat(["Lost"]).map(s=>`<option>${s}</option>`).join(""); sel.dataset.fest="1"; }
@@ -5388,10 +5508,17 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     items: [],
     dashboard: null,
     deliverables: [],
+    packages: [],
+    pkgType: "all",
+    pkgSubTab: "dashboard",
+    pkgDash: null,
+    pksPlatforms: [],
+    pksScopes: [],
     workload: [],
     reports: null,
     detail: null,
     detailTab: "overview",
+    layout: "list",
     pendingFiles: [],
     filters: { search: "", category: "all", client: "all", assignee: "all", status: "all", priority: "all", from: "", to: "" }
   };
@@ -5460,14 +5587,38 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     return p;
   }
 
+  function syncPkgHeaderAction() {
+    const btn = $("#workAddSingleBtn");
+    if (!btn || state.workTab !== "package") return;
+    const labels = {
+      dashboard: "Add Package",
+      post: "Add Post Package",
+      social: "Add Social Media Package"
+    };
+    btn.innerHTML = `<i class="fa-solid fa-plus"></i> ${labels[WE.pkgSubTab] || "Add Package"}`;
+  }
+
   function weSyncFilterControls(tab) {
-    const showFilters = ["all", "package", "single", "internal", "mine", "kanban"].includes(tab);
+    const showFilters = ["all", "single", "internal", "mine"].includes(tab) || (tab === "package" && WE.pkgSubTab !== "dashboard");
     $("#workEngineFilterCard").hidden = !showFilters;
     const catWrap = $("#weCategoryFilter");
     if (catWrap) {
       const locked = ["package", "single", "internal"].includes(tab);
       catWrap.value = locked ? tab : (WE.filters.category || "all");
       catWrap.disabled = locked;
+      const cs = catWrap.closest(".cs-wrap");
+      if (cs) cs.style.display = locked ? "none" : "";
+      else catWrap.hidden = locked;
+    }
+    const tog = $("#weViewToggleBtn");
+    if (tog) {
+      tog.hidden = tab === "package";
+      const isKanban = WE.layout === "kanban";
+      tog.dataset.weView = WE.layout;
+      tog.setAttribute("aria-pressed", isKanban ? "true" : "false");
+      tog.title = isKanban ? "Kanban view (click for List)" : "List view (click for Kanban)";
+      const ico = tog.querySelector("i");
+      if (ico) ico.className = isKanban ? "fa-solid fa-table-columns" : "fa-solid fa-list";
     }
   }
 
@@ -5479,43 +5630,60 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     bodyEl.innerHTML = `<div class="we-loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading ${escapeHtml(tab)}…</div>`;
     try {
       await weEnsureMeta();
-      if (tab === "dashboard") {
-        WE.dashboard = await Api.workEngineDashboard();
-        renderWeDashboard(sumEl, bodyEl);
-      } else if (tab === "package") {
-        const [items, deliverables, pkgs] = await Promise.all([
+      if (tab === "package") {
+        const [items, deliverables, dash, pkgs] = await Promise.all([
           Api.workEngineItems(weCurrentParams(tab)),
           Api.workEngineDeliverables(),
+          Api.workEnginePackagesDashboard().catch(() => null),
           can("clients") ? Api.getPackages().catch(() => []) : Promise.resolve([])
         ]);
         WE.items = items;
         WE.deliverables = deliverables;
-        renderWePackageView(sumEl, bodyEl, pkgs);
+        WE.pkgDash = dash;
+        WE.packages = (pkgs && pkgs.length) ? pkgs : [...(dash?.postPackages || []), ...(dash?.socialPackages || [])];
+        renderWePackageView(sumEl, bodyEl, WE.packages);
       } else if (tab === "workload") {
         WE.workload = await Api.workEngineTeamWorkload();
         renderWeTeamWorkload(sumEl, bodyEl);
-      } else if (tab === "kanban") {
-        WE.items = await Api.workEngineItems(weCurrentParams(tab));
-        renderWeKanban(sumEl, bodyEl);
       } else if (tab === "reports") {
         WE.reports = await Api.workEngineReports();
         renderWeReports(sumEl, bodyEl);
       } else {
         WE.items = await Api.workEngineItems(weCurrentParams(tab));
-        renderWeListTable(sumEl, bodyEl, tab);
+        if (WE.layout === "kanban") renderWeKanban(sumEl, bodyEl);
+        else renderWeListTable(sumEl, bodyEl, tab);
       }
     } catch (e) {
       bodyEl.innerHTML = `<div class="work-empty"><i class="fa-solid fa-triangle-exclamation"></i><p>${escapeHtml(e.message)}</p></div>`;
     }
   }
 
+  const WE_KPI_ICONS = {
+    "Total Work": "fa-layer-group", "Pending": "fa-hourglass-half", "In Progress": "fa-spinner",
+    "Internal Review": "fa-magnifying-glass", "Client Review": "fa-user-check", "Revision": "fa-code-branch",
+    "Delivered": "fa-circle-check", "Overdue": "fa-clock", "Matching Items": "fa-list",
+    "Active": "fa-bolt", "In Revision": "fa-code-branch", "Active Packages": "fa-cube",
+    "Post Packages": "fa-pen-ruler", "Social Media Packages": "fa-share-nodes", "Renewals Due Soon": "fa-rotate",
+    "Total Deliverables": "fa-boxes-stacked", "Work Items": "fa-briefcase",
+    "Team Members": "fa-users", "Active Assigned Work": "fa-briefcase", "Open Linked Tasks": "fa-list-check",
+    "Total Board Items": "fa-table-columns", "Designing / Editing": "fa-pen-nib", "In Review": "fa-eye",
+    "Total Work Volume": "fa-chart-column", "Delivered Work": "fa-circle-check", "Overdue Work": "fa-clock", "Active Clients": "fa-address-book"
+  };
+
   function weSummaryCardsHtml(cards) {
-    return cards.map(([label, value, sub, filterSt, tone]) =>
-      `<button type="button" class="work-summary-card we-kpi ${tone || ""}" ${filterSt ? `data-we-jump-status="${escapeHtml(filterSt)}"` : ""}>
-        <div class="lbl">${escapeHtml(label)}</div>
-        <div class="num">${Number(value) || 0}</div>
-        <div class="work-sub">${escapeHtml(sub || "")}</div>
-      </button>`).join("");
+    const toneMap = { teal: "teal", amber: "amber", blue: "blue", purple: "violet", violet: "violet", green: "green", red: "rose", rose: "rose" };
+    return cards.map(([label, value, sub, filterSt, tone]) => {
+      const icon = WE_KPI_ICONS[label] || "fa-briefcase";
+      const cls = toneMap[tone] || "teal";
+      return `<button type="button" class="stat-card ${cls} we-stat-btn" ${filterSt ? `data-we-jump-status="${escapeHtml(filterSt)}"` : ""} title="${escapeHtml(sub || label)}">
+        <div class="stat-icon"><i class="fa-solid ${icon}"></i></div>
+        <div class="stat-info">
+          <span class="stat-label">${escapeHtml(label)}</span>
+          <span class="stat-value">${Number(value) || 0}</span>
+          ${sub ? `<span class="we-kpi-sub">${escapeHtml(sub)}</span>` : ""}
+        </div>
+      </button>`;
+    }).join("");
   }
 
   function weMiniWorkRow(w) {
@@ -5531,72 +5699,6 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         <span class="we-due ${w.overdue ? "late" : ""}">${escapeHtml(due)}</span>
       </div>
     </div>`;
-  }
-
-  function renderWeDashboard(sumEl, bodyEl) {
-    const d = WE.dashboard || {};
-    const s = d.summary || {};
-    const c = d.categoryStats || {};
-    sumEl.innerHTML = weSummaryCardsHtml([
-      ["Total Work", s.total, "All active & completed", "all", ""],
-      ["Pending", s.pending, "Brief Received / Assigned", "Brief Received", ""],
-      ["In Progress", s.inProgress, "Designing / Editing", "Designing / Editing", "teal"],
-      ["Internal Review", s.internalReview, "Team QA pending", "Internal Review", "amber"],
-      ["Client Review", s.clientReview, "Awaiting client", "Client Review", "blue"],
-      ["Revision", s.revision, "Changes requested", "Revision", "purple"],
-      ["Delivered", s.delivered, "Completed & delivered", "Delivered", "green"],
-      ["Overdue", s.overdue, "Past due deadline", "overdue", "red"]
-    ]);
-
-    const catCards = [
-      ["package", "Package Work", "fa-boxes-stacked", "Monthly posts, reels, stories, festival deliverables"],
-      ["single", "Single / One-Time Work", "fa-wand-magic-sparkles", "Posts, carousels, reels, logos, thumbnails & edits"],
-      ["internal", "Internal / Agency Work", "fa-building-user", "Agency branding, website, portfolio, SOPs & training"]
-    ].map(([key, title, icon, desc]) => {
-      const st = c[key] || { total: 0, active: 0, delivered: 0, overdue: 0 };
-      return `<div class="card we-cat-card" data-we-jump-tab="${key}">
-        <div class="we-cat-top">
-          <div class="we-cat-ico"><i class="fa-solid ${icon}"></i></div>
-          <div><h3>${escapeHtml(title)}</h3><p>${escapeHtml(desc)}</p></div>
-        </div>
-        <div class="we-cat-metrics">
-          <span><b>${st.total}</b> Total</span>
-          <span><b>${st.active}</b> Active</span>
-          <span><b>${st.delivered}</b> Delivered</span>
-          <span class="${st.overdue ? "text-red" : ""}"><b>${st.overdue}</b> Overdue</span>
-        </div>
-      </div>`;
-    }).join("");
-
-    const panel = (title, items, emptyMsg, extraAction = "") => `
-      <div class="card we-dash-panel">
-        <div class="we-panel-head"><h3>${escapeHtml(title)}</h3>${extraAction}</div>
-        <div class="we-mini-list">${items.length ? items.map(weMiniWorkRow).join("") : `<div class="we-panel-empty">${escapeHtml(emptyMsg)}</div>`}</div>
-      </div>`;
-
-    const actHtml = (d.recentActivity || []).length
-      ? (d.recentActivity || []).map((a) => `
-        <div class="we-act-row" data-we-open="${escapeHtml(a.workId)}">
-          <div class="we-act-dot"></div>
-          <div>
-            <div><b>${escapeHtml(a.actorName || "System")}</b> — ${escapeHtml(a.summary)}</div>
-            <small class="muted">${escapeHtml(a.workTitle || a.workId)} · ${fmtDateTime(a.createdAt)}</small>
-          </div>
-        </div>`).join("")
-      : `<div class="we-panel-empty">No work activity recorded yet.</div>`;
-
-    bodyEl.innerHTML = `
-      <div class="we-cat-grid">${catCards}</div>
-      <div class="we-dash-grid">
-        ${panel("My Assigned Work", d.myWork || [], "No work assigned to you yet.", `<button type="button" class="btn btn-ghost btn-sm" data-we-jump-tab="mine">View All</button>`)}
-        ${panel("Upcoming Deadlines (7 Days)", d.upcomingDeadlines || [], "No upcoming deadlines in the next 7 days.")}
-        ${panel("Overdue Work", d.overdueWork || [], "No overdue work items — great job!", `<button type="button" class="btn btn-ghost btn-sm" data-we-jump-status="overdue">Filter Overdue</button>`)}
-        ${panel("Recent Work", d.recentWork || [], "No work items created yet.", `<button type="button" class="btn btn-ghost btn-sm" data-we-jump-tab="all">All Work</button>`)}
-      </div>
-      <div class="card we-dash-panel" style="margin-top:16px">
-        <div class="we-panel-head"><h3>Recent Work Activity</h3></div>
-        <div class="we-act-feed">${actHtml}</div>
-      </div>`;
   }
 
   function renderWeListTable(sumEl, bodyEl, tab) {
@@ -5651,50 +5753,352 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       }).join("")}</tbody></table></div></div>`;
   }
 
-  function renderWePackageView(sumEl, bodyEl, pkgs) {
-    const dlvs = WE.deliverables || [];
-    const activePkgs = (pkgs || []).filter((p) => p.status === "Active");
-    const done = dlvs.filter((d) => d.status === "Delivered").length;
-    sumEl.innerHTML = weSummaryCardsHtml([
-      ["Active Packages", activePkgs.length, "Design & Reel / Management", "", "teal"],
-      ["Total Deliverables", dlvs.length, "Auto & manual slots", "", ""],
-      ["Delivered", done, `${dlvs.length - done} pending`, "Delivered", "green"],
-      ["Work Items", (WE.items || []).length, "Unified tracking", "", "blue"]
-    ]);
+  function pkhPkgKindCounts(pkg, dlvsAll) {
+    const pDlvs = dlvsAll.filter((d) => d.package_id === pkg.id);
+    const kindRow = (label, kinds, fallbackObj) => {
+      const matched = pDlvs.filter((d) => kinds.includes(String(d.deliverable_kind || "").toLowerCase()));
+      if (matched.length) {
+        return { label, done: matched.filter((d) => d.status === "Delivered").length, total: matched.length };
+      }
+      const total = Number(fallbackObj?.total) || 0;
+      const done = Number(fallbackObj?.done) || 0;
+      return { label, done, total };
+    };
+    const rows = [
+      kindRow("Posts", ["post"], pkg.posts),
+      kindRow("Reels", ["reel"], pkg.reels),
+      kindRow("Stories", ["story"], pkg.stories)
+    ];
+    if (pkg.type !== "Management") {
+      const fest = kindRow("Festival", ["festival post", "festival"], pkg.festivalPosts);
+      if (fest.total > 0) rows.push(fest);
+    }
+    return rows.filter((r) => r.total > 0);
+  }
 
-    const pkgStrip = activePkgs.length ? `<div class="card we-pkg-strip">
-      <div class="we-panel-head"><div><h3>Active Client Packages</h3><p class="muted">Generate or sync deliverables without creating duplicate records.</p></div></div>
-      <div class="we-pkg-cards">${activePkgs.map((p) => {
-        const count = dlvs.filter((d) => d.package_id === p.id).length;
-        const pDone = dlvs.filter((d) => d.package_id === p.id && d.status === "Delivered").length;
-        return `<div class="we-pkg-card">
-          <div><b>${escapeHtml(p.clientName)}</b><div class="work-sub">${escapeHtml(p.name)} (${escapeHtml(p.type)})</div></div>
-          <div class="we-pkg-meta">
-            <span><b>${pDone}/${count}</b> deliverables</span>
-            <button type="button" class="btn btn-outline btn-sm" data-we-gen-pkg="${escapeHtml(p.id)}"><i class="fa-solid fa-wand-sparkles"></i> Sync Deliverables</button>
+  function pkhPkgCardHtml(p, dlvsAll) {
+    const isSM = p.type === "Management";
+    const rows = pkhPkgKindCounts(p, dlvsAll);
+    const pDlvs = dlvsAll.filter((d) => d.package_id === p.id);
+    const total = pDlvs.length || rows.reduce((s, r) => s + r.total, 0) || (p.progress?.total ?? 0);
+    const done = pDlvs.length ? pDlvs.filter((d) => d.status === "Delivered").length : (rows.reduce((s, r) => s + r.done, 0) || (p.progress?.done ?? 0));
+    const canManage = canAction("payments", "edit") || canAction("work", "create");
+    const canMoney = can("payments");
+    const plats = Array.isArray(p.platforms) ? p.platforms.filter((x) => x.active !== false) : [];
+    const scopes = Array.isArray(p.handlingScopes) ? p.handlingScopes : [];
+
+    const toneClass = (label) => {
+      const k = String(label || "").toLowerCase();
+      if (k.includes("reel")) return "tone-reels";
+      if (k.includes("stor")) return "tone-stories";
+      if (k.includes("fest")) return "tone-festival";
+      return "";
+    };
+    const barsHtml = rows.length
+      ? `<div class="pkh-bars">${rows.map((r) => {
+          const pct = r.total ? Math.min(100, Math.round((r.done / r.total) * 100)) : 0;
+          return `<div class="pkh-bar-row"><span>${escapeHtml(r.label)}</span><div class="we-prog-bar"><span class="${toneClass(r.label)}" style="width:${pct}%"></span></div><b>${r.done}/${r.total}</b></div>`;
+        }).join("")}</div>`
+      : `<div class="work-sub">Click "Sync" to generate tracked deliverables (${done}/${total} done).</div>`;
+
+    const smPills = isSM ? `
+      ${plats.length ? `<div class="pkh-type-tags" style="margin-top:0">${plats.map((pl) => `<span>${escapeHtml(pl.name)}${pl.handle ? ` · ${escapeHtml(pl.handle)}` : ""}</span>`).join("")}${p.adsIncluded ? `<span style="background:rgba(18,117,108,.12);color:#0f766e">Ads: ${fmtMoney(p.clientAdBudget || 0)}</span>` : ""}</div>` : ""}
+      ${scopes.length ? `<div class="work-sub">${scopes.map((sc) => escapeHtml(sc)).join(" · ")}</div>` : ""}
+    ` : "";
+
+    return `<div class="pkh-pkg-card ${isSM ? "is-social" : "is-post"}">
+      <div class="pkh-card-head">
+        <div class="pkh-client-row">
+          <div class="client-avatar sm">${escapeHtml(initials(p.businessName || p.clientName || "PK"))}</div>
+          <div style="min-width:0">
+            <h3 title="${escapeHtml(p.businessName || p.clientName)}">${escapeHtml(p.businessName || p.clientName)}</h3>
+            <div class="work-sub">${escapeHtml(p.name)}${p.clientName && p.businessName ? ` · ${escapeHtml(p.clientName)}` : ""}</div>
           </div>
-        </div>`;
-      }).join("")}</div>
-    </div>` : "";
+        </div>
+        <div class="pkh-badges">
+          ${p.billingCycle ? `<span class="we-cat-badge ${isSM ? "cat-single" : "cat-package"}">${escapeHtml(p.billingCycle)}</span>` : ""}
+          ${p.expiringSoon ? `<span class="pkh-expiring"><i class="fa-regular fa-clock"></i> Expiring</span>` : `<span class="badge ${p.status === "Active" ? "status-active" : "status-hold"}">${escapeHtml(p.status || "Active")}</span>`}
+        </div>
+      </div>
+      ${smPills}
+      ${barsHtml}
+      <div class="pkh-meta-row">
+        <span><i class="fa-regular fa-calendar"></i> ${p.startDate ? fmtDate(p.startDate) : "—"} → ${p.endDate ? fmtDate(p.endDate) : "Ongoing"}</span>
+        ${canMoney ? `<span>${Number(p.totalAmount) > 0 ? `<b>${fmtMoney(p.totalAmount)}</b> · ${escapeHtml(p.paymentStatus || "Pending")}` : "Free (₹0)"}</span>` : ""}
+      </div>
+      <div class="pkh-card-actions">
+        <button type="button" class="btn btn-ghost btn-sm" data-we-open-pkg="${escapeHtml(p.id)}" data-we-pkg-kind="${isSM ? "management" : "packages"}"><i class="fa-solid fa-up-right-from-square"></i> Open</button>
+        <button type="button" class="btn btn-outline btn-sm" data-we-gen-pkg="${escapeHtml(p.id)}" title="Sync missing deliverables"><i class="fa-solid fa-wand-sparkles"></i> Sync</button>
+        ${canManage ? `<button type="button" class="btn btn-ghost btn-sm" data-we-edit-pkg="${escapeHtml(p.id)}" title="Edit Package"><i class="fa-solid fa-pen"></i></button>` : ""}
+        ${canManage ? `<button type="button" class="btn btn-outline btn-sm" data-we-renew-pkg="${escapeHtml(p.id)}" title="Renew for next cycle"><i class="fa-solid fa-rotate"></i> Renew</button>` : ""}
+      </div>
+    </div>`;
+  }
 
+  function pkhDeliverablesQueueHtml(dlvs, pkgTypeMap, label) {
     const members = WE.meta?.members || [];
     const canEdit = canAction("work", "edit");
-    const dlvRows = dlvs.length ? `<div class="card table-card" style="margin-top:16px">
-      <div class="card-head"><h3>Package Deliverables Queue (${dlvs.length})</h3></div>
-      <div class="table-scroll"><table class="work-table we-table">
-        <thead><tr><th>Deliverable</th><th>Client / Platform</th><th>Stage</th><th>Assigned Designer/Editor</th><th>Due Date</th><th>Detail</th></tr></thead>
-        <tbody>${dlvs.map((d) => `<tr>
-          <td><b>${escapeHtml(d.title)}</b><div class="work-sub">${escapeHtml(d.deliverable_kind)} #${d.slot_index} · ${escapeHtml(d.month_key || "")}</div></td>
-          <td>${escapeHtml(d.client_name || "—")}<div class="work-sub">${escapeHtml(d.platform || "Instagram")}</div></td>
-          <td>${canEdit ? `<select class="we-dlv-stage" data-we-dlv-stage="${escapeHtml(d.id)}">${WE_STAGES.map((st) => `<option value="${st}" ${st === d.status ? "selected" : ""}>${st}</option>`).join("")}</select>` : `<span class="we-badge ${weStageClass(d.status)}">${escapeHtml(d.status)}</span>`}</td>
-          <td>${canEdit ? `<select class="we-dlv-assign" data-we-dlv-assign="${escapeHtml(d.id)}"><option value="">Unassigned</option>${members.map((m) => `<option value="${m.id}" ${String(d.assigned_to || "") === String(m.id) ? "selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}</select>` : escapeHtml(d.assigned_to_name || "Unassigned")}</td>
-          <td>${d.due_date ? fmtDate(String(d.due_date).slice(0, 10)) : "—"}</td>
-          <td>${d.work_item_id ? `<button type="button" class="btn btn-ghost btn-sm" data-we-open="${escapeHtml(d.work_item_id)}"><i class="fa-regular fa-eye"></i> Open</button>` : "—"}</td>
-        </tr>`).join("")}</tbody>
+    return dlvs.length ? `<div class="card table-card" style="margin-top:16px">
+      <div class="card-head"><h3>${escapeHtml(label)} Deliverables Queue (${dlvs.length})</h3></div>
+      <div class="table-scroll"><table class="work-table we-table we-dlv-table">
+        <thead><tr><th>Deliverable</th><th>Client / Channel</th><th>Stage</th><th>Assignee</th><th>Due</th><th>Action</th></tr></thead>
+        <tbody>${dlvs.map((d) => {
+          const isSM = (pkgTypeMap.get(d.package_id) || "") === "Management";
+          return `<tr>
+            <td><b>${escapeHtml(d.title)}</b><div class="work-sub">${escapeHtml(d.deliverable_kind)} #${d.slot_index} · ${escapeHtml(d.month_key || "")} <span class="we-cat-badge ${isSM ? "cat-single" : "cat-package"}" style="margin-left:4px">${isSM ? "Social" : "Post"}</span></div></td>
+            <td>${escapeHtml(d.client_name || "—")}<div class="work-sub">${escapeHtml(d.platform || "Instagram")}</div></td>
+            <td>${canEdit ? `<select class="we-dlv-stage" data-we-dlv-stage="${escapeHtml(d.id)}">${WE_STAGES.map((st) => `<option value="${st}" ${st === d.status ? "selected" : ""}>${st}</option>`).join("")}</select>` : `<span class="we-badge ${weStageClass(d.status)}">${escapeHtml(d.status)}</span>`}</td>
+            <td>${canEdit ? `<select class="we-dlv-assign" data-we-dlv-assign="${escapeHtml(d.id)}"><option value="">Unassigned</option>${members.map((m) => `<option value="${m.id}" ${String(d.assigned_to || "") === String(m.id) ? "selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}</select>` : escapeHtml(d.assigned_to_name || "Unassigned")}</td>
+            <td>${d.due_date ? fmtDate(String(d.due_date).slice(0, 10)) : "—"}</td>
+            <td>${d.work_item_id ? `<button type="button" class="btn btn-ghost btn-sm" data-we-open="${escapeHtml(d.work_item_id)}"><i class="fa-regular fa-eye"></i> Open</button>` : "—"}</td>
+          </tr>`;
+        }).join("")}</tbody>
       </table></div>
-    </div>` : `<div class="card work-empty" style="margin-top:16px"><i class="fa-solid fa-boxes-stacked"></i><p>No deliverables generated yet. Click "Sync Deliverables" on any active package above.</p></div>`;
+    </div>` : `<div class="card work-empty" style="margin-top:16px"><i class="fa-solid fa-boxes-stacked"></i><p>No deliverables synced yet for this category. Click "Sync" on any package card above.</p></div>`;
+  }
 
-    bodyEl.innerHTML = pkgStrip + dlvRows;
+  function renderWePackageView(sumEl, bodyEl, pkgs) {
+    const sub = ["dashboard", "post", "social"].includes(WE.pkgSubTab) ? WE.pkgSubTab : "dashboard";
+    WE.pkgSubTab = sub;
+    syncPkgHeaderAction();
+    weSyncFilterControls("package");
+
+    const dash = WE.pkgDash || {};
+    const postAll = dash.postPackages?.length ? dash.postPackages : (pkgs || WE.packages || []).filter((p) => p.type !== "Management");
+    const socialAll = dash.socialPackages?.length ? dash.socialPackages : (pkgs || WE.packages || []).filter((p) => p.type === "Management");
+    const allPkgs = [...postAll, ...socialAll];
+    const dlvsAll = WE.deliverables || [];
+    const pkgTypeMap = new Map(allPkgs.map((p) => [p.id, p.type === "Management" ? "Management" : "PostReel"]));
+
+    const activePost = postAll.filter((p) => p.status === "Active");
+    const activeSocial = socialAll.filter((p) => p.status === "Active");
+    const activeAll = [...activePost, ...activeSocial];
+    const today = todayStr();
+    const soonDate = (() => { const d = new Date(today + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + 10); return d.toISOString().slice(0, 10); })();
+    const expiringList = dash.expiringSoon?.length ? dash.expiringSoon : activeAll.filter((p) => p.endDate && p.endDate <= soonDate);
+    const totalDlv = dash.summary?.totalDeliverables ?? dlvsAll.length;
+    const totalDone = dash.summary?.deliveredCount ?? dlvsAll.filter((d) => d.status === "Delivered").length;
+    const overallPct = totalDlv ? Math.round((totalDone / totalDlv) * 100) : 0;
+
+    const filterPkgList = (list) => list.filter((p) => {
+      if (WE.filters.client && WE.filters.client !== "all") {
+        const key = String(WE.filters.client);
+        if (![p.clientId, p.clientMobile, p.clientName].filter(Boolean).some((v) => String(v) === key)) return false;
+      }
+      if (WE.filters.search) {
+        const q = WE.filters.search.toLowerCase();
+        if (![p.id, p.name, p.clientName, p.businessName, p.instagram].some((v) => String(v || "").toLowerCase().includes(q))) return false;
+      }
+      return true;
+    });
+
+    const filterDlvs = (pkgType) => dlvsAll.filter((d) => {
+      if ((pkgTypeMap.get(d.package_id) || "PostReel") !== pkgType) return false;
+      if (WE.filters.client && WE.filters.client !== "all" && d.client_key !== WE.filters.client && d.client_id !== WE.filters.client && d.client_name !== WE.filters.client) return false;
+      if (WE.filters.assignee && WE.filters.assignee !== "all" && String(d.assigned_to || "") !== String(WE.filters.assignee)) return false;
+      if (WE.filters.status && WE.filters.status !== "all") {
+        if (WE.filters.status === "overdue") {
+          if (!d.due_date || String(d.due_date).slice(0, 10) >= today || d.status === "Delivered") return false;
+        } else if (d.status !== WE.filters.status) return false;
+      }
+      if (WE.filters.search) {
+        const q = WE.filters.search.toLowerCase();
+        if (![d.title, d.client_name, d.platform, d.deliverable_kind].some((v) => String(v || "").toLowerCase().includes(q))) return false;
+      }
+      return true;
+    });
+
+    if (sub === "dashboard") {
+      sumEl.innerHTML = weSummaryCardsHtml([
+        ["Active Packages", activeAll.length, `${activePost.length} Post · ${activeSocial.length} Social`, "", "teal"],
+        ["Post Packages", activePost.length, `${postAll.length} total packages`, "", "blue"],
+        ["Social Media Packages", activeSocial.length, `${socialAll.length} total retainers`, "", "purple"],
+        ["Renewals Due Soon", expiringList.length, expiringList.length ? "Expiring in 10 days" : "All cycles healthy", "", expiringList.length ? "amber" : "green"]
+      ]);
+    } else if (sub === "post") {
+      const postDlvs = filterDlvs("PostReel");
+      const done = postDlvs.filter((d) => d.status === "Delivered").length;
+      const exp = activePost.filter((p) => p.expiringSoon || (p.endDate && p.endDate <= soonDate)).length;
+      sumEl.innerHTML = weSummaryCardsHtml([
+        ["Active Packages", activePost.length, "Post Packages", "", "blue"],
+        ["Total Deliverables", postDlvs.length, "Posts · Reels · Stories", "", "teal"],
+        ["Delivered", done, `${postDlvs.length - done} pending`, "", "green"],
+        ["Renewals Due Soon", exp, "Next 10 days", "", exp ? "amber" : "teal"]
+      ]);
+    } else {
+      const smDlvs = filterDlvs("Management");
+      const done = smDlvs.filter((d) => d.status === "Delivered").length;
+      const exp = activeSocial.filter((p) => p.expiringSoon || (p.endDate && p.endDate <= soonDate)).length;
+      sumEl.innerHTML = weSummaryCardsHtml([
+        ["Active Packages", activeSocial.length, "Social Media Handling", "", "purple"],
+        ["Total Deliverables", smDlvs.length, "Monthly retainer items", "", "teal"],
+        ["Delivered", done, `${smDlvs.length - done} pending`, "", "green"],
+        ["Renewals Due Soon", exp, "Next 10 days", "", exp ? "amber" : "teal"]
+      ]);
+    }
+
+    const tabsHtml = `<div class="pkh-tabs-bar">
+      <div class="we-pkg-tabs">
+        <button type="button" class="we-pkg-tab ${sub === "dashboard" ? "active" : ""}" data-we-pkg-sub="dashboard"><i class="fa-solid fa-gauge-high"></i> Dashboard</button>
+        <button type="button" class="we-pkg-tab ${sub === "post" ? "active" : ""}" data-we-pkg-sub="post"><i class="fa-solid fa-pen-ruler"></i> Post Package <span>${postAll.length}</span></button>
+        <button type="button" class="we-pkg-tab ${sub === "social" ? "active" : ""}" data-we-pkg-sub="social"><i class="fa-solid fa-share-nodes"></i> Social Media Package <span>${socialAll.length}</span></button>
+      </div>
+      <span class="pkh-tabs-meta"><i class="fa-solid fa-layer-group"></i> <b>${activeAll.length}</b> Active Cycles · <b>${totalDlv}</b> Deliverables</span>
+    </div>`;
+
+    const canCreate = canAction("payments", "create") || canAction("work", "create");
+    const canManage = canAction("payments", "edit") || canAction("work", "create");
+
+    if (sub === "dashboard") {
+      const pkgStats = (list) => {
+        let tot = 0; let dn = 0;
+        list.forEach((p) => {
+          const pd = dlvsAll.filter((d) => d.package_id === p.id);
+          if (pd.length) {
+            tot += pd.length;
+            dn += pd.filter((d) => d.status === "Delivered").length;
+          } else {
+            const rows = pkhPkgKindCounts(p, dlvsAll);
+            tot += rows.reduce((s, r) => s + r.total, 0);
+            dn += rows.reduce((s, r) => s + r.done, 0);
+          }
+        });
+        return { tot, dn, pct: tot ? Math.round((dn / tot) * 100) : 0 };
+      };
+      const postSt = pkgStats(activePost);
+      const socialSt = pkgStats(activeSocial);
+
+      const launcherHtml = `<div class="pkh-launcher-grid">
+        <div class="pkh-launch-card is-post" data-we-pkg-sub="post">
+          <div class="pkh-launch-top">
+            <div class="pkh-launch-left">
+              <div class="pkh-type-ico post"><i class="fa-solid fa-pen-ruler"></i></div>
+              <div>
+                <h3>Post Package <span class="we-cat-badge cat-package">${activePost.length} Active</span></h3>
+                <p>Fixed bundle for Posts, Reels, Stories &amp; Festival Posts with slot tracking.</p>
+              </div>
+            </div>
+            ${canCreate ? `<button type="button" class="btn btn-primary btn-sm" data-pkh-open-form="PostReel"><i class="fa-solid fa-plus"></i> Add</button>` : ""}
+          </div>
+          <div class="pkh-launch-foot">
+            <div class="pkh-launch-stats">
+              <span><b>${postSt.dn}/${postSt.tot}</b> Deliverables</span>
+              <span><b>${postAll.length}</b> Total Packs</span>
+            </div>
+            <span class="pkh-launch-cta">View Post Packages <i class="fa-solid fa-arrow-right"></i></span>
+          </div>
+        </div>
+
+        <div class="pkh-launch-card is-social" data-we-pkg-sub="social">
+          <div class="pkh-launch-top">
+            <div class="pkh-launch-left">
+              <div class="pkh-type-ico social"><i class="fa-solid fa-share-nodes"></i></div>
+              <div>
+                <h3>Social Media Handling <span class="we-cat-badge cat-single">${activeSocial.length} Active</span></h3>
+                <p>Multi-platform monthly retainers, content calendar, shoots &amp; Meta Ads.</p>
+              </div>
+            </div>
+            ${canCreate ? `<button type="button" class="btn btn-primary btn-sm" data-pkh-open-form="Management"><i class="fa-solid fa-plus"></i> Add</button>` : ""}
+          </div>
+          <div class="pkh-launch-foot">
+            <div class="pkh-launch-stats">
+              <span><b>${socialSt.dn}/${socialSt.tot}</b> Monthly Items</span>
+              <span><b>${socialAll.length}</b> Total Retainers</span>
+            </div>
+            <span class="pkh-launch-cta">View Social Handling <i class="fa-solid fa-arrow-right"></i></span>
+          </div>
+        </div>
+      </div>`;
+
+      const daysLeft = (endStr) => {
+        if (!endStr) return null;
+        const diff = Math.round((new Date(endStr + "T00:00:00Z") - new Date(today + "T00:00:00Z")) / 86400000);
+        return Number.isFinite(diff) ? diff : null;
+      };
+      const upcomingAll = activeAll
+        .filter((p) => p.endDate)
+        .sort((a, b) => String(a.endDate).localeCompare(String(b.endDate)));
+
+      const renewalRows = (list) => list.slice(0, 4).map((p) => {
+        const isSM = p.type === "Management";
+        const dLeft = daysLeft(p.endDate);
+        const dayLabel = dLeft === null ? "Ongoing" : (dLeft < 0 ? `${Math.abs(dLeft)}d overdue` : dLeft === 0 ? "Ends today" : `${dLeft}d left`);
+        const isUrgent = dLeft !== null && dLeft <= 10;
+        return `<div class="we-mini-row">
+          <div class="we-mini-main">
+            <div class="we-mini-title"><b>${escapeHtml(p.businessName || p.clientName)}</b> <span class="we-cat-badge ${isSM ? "cat-single" : "cat-package"}">${isSM ? "Social" : "Post"}</span></div>
+            <div class="work-sub">${escapeHtml(p.name)} · Ends ${p.endDate ? fmtDate(p.endDate) : "Soon"}</div>
+          </div>
+          <div class="we-mini-meta">
+            <span class="pkh-days-pill ${isUrgent ? "warn" : ""}">${escapeHtml(dayLabel)}</span>
+            ${canManage ? `<button type="button" class="btn ${isUrgent ? "btn-primary" : "btn-outline"} btn-sm" data-we-renew-pkg="${escapeHtml(p.id)}"><i class="fa-solid fa-rotate"></i> Renew</button>` : ""}
+            <button type="button" class="btn btn-ghost btn-sm" data-we-open-pkg="${escapeHtml(p.id)}" data-we-pkg-kind="${isSM ? "management" : "packages"}">Open</button>
+          </div>
+        </div>`;
+      }).join("");
+
+      const renewalsHtml = `<div class="card we-dash-panel pkh-dash-panel">
+        <div class="we-panel-head"><h3><i class="fa-regular fa-bell"></i> Renewals &amp; Attention Needed</h3><span class="we-id-tag">${expiringList.length} Due Soon</span></div>
+        ${expiringList.length
+          ? `<div class="we-mini-list">${renewalRows(expiringList)}</div>`
+          : `<div class="pkh-healthy-banner">
+              <div class="pkh-healthy-ico"><i class="fa-solid fa-circle-check"></i></div>
+              <div><strong>All Active Cycles Healthy</strong><small>Koi package next 10 days ma expire nathi thayu.</small></div>
+            </div>
+            ${upcomingAll.length ? `<div class="pkh-subsec-title">Upcoming Renewal Schedule</div><div class="we-mini-list">${renewalRows(upcomingAll)}</div>` : `<div class="we-panel-empty">No upcoming renewal dates scheduled yet.</div>`}`}
+      </div>`;
+
+      const completionHtml = `<div class="card we-dash-panel pkh-dash-panel">
+        <div class="we-panel-head"><h3><i class="fa-solid fa-chart-line"></i> Deliverable Completion</h3><span class="we-id-tag">${activeAll.length} Active</span></div>
+        <div class="pkh-comp-hero">
+          <div class="pkh-comp-hero-top">
+            <span>Overall Progress · <b>${totalDone}</b> of <b>${totalDlv}</b> delivered</span>
+            <strong>${overallPct}%</strong>
+          </div>
+          <div class="we-prog-bar pkh-prog-lg"><span style="width:${overallPct}%"></span></div>
+        </div>
+        ${activeAll.length ? `<div class="we-mini-list">${activeAll.slice(0, 5).map((p) => {
+          const isSM = p.type === "Management";
+          const rows = pkhPkgKindCounts(p, dlvsAll);
+          const tot = dlvsAll.filter((d) => d.package_id === p.id).length || rows.reduce((s, r) => s + r.total, 0);
+          const dn = dlvsAll.filter((d) => d.package_id === p.id).length
+            ? dlvsAll.filter((d) => d.package_id === p.id && d.status === "Delivered").length
+            : rows.reduce((s, r) => s + r.done, 0);
+          const pct = tot ? Math.round((dn / tot) * 100) : 0;
+          return `<div class="pkh-comp-row" data-we-open-pkg="${escapeHtml(p.id)}" data-we-pkg-kind="${isSM ? "management" : "packages"}">
+            <div class="client-avatar sm">${escapeHtml(initials(p.businessName || p.clientName || "PK"))}</div>
+            <div class="pkh-comp-body">
+              <div class="pkh-comp-title">
+                <div style="display:flex;align-items:center;gap:6px;min-width:0">
+                  <b>${escapeHtml(p.businessName || p.clientName)}</b>
+                  <span class="we-cat-badge ${isSM ? "cat-single" : "cat-package"}">${isSM ? "Social" : "Post"}</span>
+                </div>
+                <span class="pkh-comp-pct">${dn}/${tot} · ${pct}%</span>
+              </div>
+              <div class="we-prog-bar"><span style="width:${pct}%"></span></div>
+            </div>
+          </div>`;
+        }).join("")}</div>` : `<div class="we-panel-empty">No active packages yet. Use "+ Add Package" to start.</div>`}
+      </div>`;
+
+      bodyEl.innerHTML = tabsHtml + launcherHtml + `<div class="we-dash-grid">${renewalsHtml}${completionHtml}</div>`;
+      return;
+    }
+
+    if (sub === "post") {
+      const visiblePost = filterPkgList(postAll);
+      const gridHtml = visiblePost.length
+        ? `<div class="pkh-cards-grid">${visiblePost.map((p) => pkhPkgCardHtml(p, dlvsAll)).join("")}</div>`
+        : `<div class="card work-empty"><i class="fa-solid fa-pen-ruler"></i><p>No Post Packages match these filters. Click "+ Add Post Package" above to create one.</p></div>`;
+      bodyEl.innerHTML = tabsHtml + gridHtml + pkhDeliverablesQueueHtml(filterDlvs("PostReel"), pkgTypeMap, "Post Package");
+      return;
+    }
+
+    const visibleSocial = filterPkgList(socialAll);
+    const smGridHtml = visibleSocial.length
+      ? `<div class="pkh-cards-grid">${visibleSocial.map((p) => pkhPkgCardHtml(p, dlvsAll)).join("")}</div>`
+      : `<div class="card work-empty"><i class="fa-solid fa-share-nodes"></i><p>No Social Media Handling Packages match these filters. Click "+ Add Social Media Package" above to create one.</p></div>`;
+    bodyEl.innerHTML = tabsHtml + smGridHtml + pkhDeliverablesQueueHtml(filterDlvs("Management"), pkgTypeMap, "Social Media");
   }
 
   function renderWeTeamWorkload(sumEl, bodyEl) {
@@ -5807,7 +6211,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       drawWorkDetail();
     } catch (e) {
       page.innerHTML = `<div class="card work-empty"><i class="fa-solid fa-lock"></i><p>${escapeHtml(e.message)}</p><button type="button" class="btn btn-primary btn-sm" id="weBackFromErr">Back to Work Hub</button></div>`;
-      $("#weBackFromErr")?.addEventListener("click", () => { window.location.hash = "work/dashboard"; setActiveView("work", "dashboard"); });
+      $("#weBackFromErr")?.addEventListener("click", () => { window.location.hash = "work/all"; setActiveView("work", "all"); });
     }
   }
 
@@ -6059,6 +6463,11 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     $("#weAmount").value = existing?.amount ?? 0;
     $("#wePaymentStatus").value = existing?.paymentStatus || (Number($("#weAmount").value) > 0 ? "Pending" : "Free");
 
+    const isEditMode = !!existing;
+    ["#weCanvaWrap", "#weDriveWrap", "#weRefUploadWrap", "#weInternalNotesWrap"].forEach((sel) => {
+      if ($(sel)) $(sel).hidden = !isEditMode;
+    });
+
     $("#workEngineModalOverlay").hidden = false;
   }
 
@@ -6075,9 +6484,365 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     $("#wePayStatusGroup").hidden = !showMoney;
   }
 
+  /* ---------------- Packages Hub: Type Chooser & Adaptive Smart Modal -------- */
+  const PKS_SCOPE_OPTIONS = [
+    "Content Creation", "Publishing & Scheduling", "Story Updates",
+    "Reel Editing", "Shoot Planning", "Monthly Reporting"
+  ];
+  const PKS_PLATFORMS = ["Instagram", "Facebook", "YouTube Shorts", "LinkedIn", "Google Business"];
+
+  function pksCalcEndDate(startStr, cycle) {
+    if (!startStr) return "";
+    const d = new Date(startStr + "T00:00:00Z");
+    if (Number.isNaN(d.getTime())) return "";
+    const months = cycle === "Quarterly" ? 3 : 1;
+    d.setUTCMonth(d.getUTCMonth() + months);
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function pksApplyClientMatch(rec) {
+    if (!rec) return;
+    if ($("#pksClientId")) $("#pksClientId").value = rec.clientId || "";
+    const badge = $("#pksClientIdBadge");
+    if (badge) {
+      badge.textContent = rec.clientId || "";
+      badge.hidden = !rec.clientId;
+    }
+    if (rec.businessName && $("#pksBusinessName")) $("#pksBusinessName").value = rec.businessName;
+    if (rec.clientName && $("#pksClientName")) $("#pksClientName").value = rec.clientName;
+    if (rec.mobile && $("#pksMobile")) $("#pksMobile").value = rec.mobile;
+    if (rec.instagram && $("#pksInstagram")) $("#pksInstagram").value = rec.instagram;
+  }
+
+  function pksPopulateClientDirectory() {
+    const dir = paymentClientDirectory();
+    const sel = $("#pksClientQuick");
+    if (sel) {
+      sel.innerHTML = `<option value="">Search or choose client… (or enter new below)</option>` + dir.map((c) => {
+        const main = c.businessName ? `${c.businessName} — ${c.clientName || c.mobile}` : (c.clientName || c.mobile);
+        const sub = [c.clientId, c.mobile, c.instagram].filter(Boolean).join(" · ");
+        return `<option value="${escapeHtml(c.key)}">${escapeHtml(main)}${sub ? ` (${escapeHtml(sub)})` : ""}</option>`;
+      }).join("");
+    }
+    const dl = $("#pksBusinessList");
+    if (dl) {
+      const seen = new Set();
+      dl.innerHTML = dir.filter((c) => c.businessName && !seen.has(c.businessName.toLowerCase()) && seen.add(c.businessName.toLowerCase()))
+        .map((c) => `<option value="${escapeHtml(c.businessName)}">${escapeHtml([c.clientName, c.mobile, c.clientId].filter(Boolean).join(" · "))}</option>`).join("");
+    }
+  }
+
+  function pksUpdatePostTotalPill() {
+    const total = (Number($("#pksPostsCount")?.value) || 0)
+      + (Number($("#pksReelsCount")?.value) || 0)
+      + (Number($("#pksStoriesCount")?.value) || 0)
+      + (Number($("#pksFestCount")?.value) || 0);
+    if ($("#pksPostTotalPill")) $("#pksPostTotalPill").textContent = `Total: ${total} Deliverables`;
+  }
+
+  function pksUpdateSocialRollupPill() {
+    const active = WE.pksPlatforms || [];
+    const p = active.reduce((s, x) => s + (Number(x.posts) || 0), 0);
+    const r = active.reduce((s, x) => s + (Number(x.reels) || 0), 0);
+    const st = active.reduce((s, x) => s + (Number(x.stories) || 0), 0);
+    if ($("#pksSmTotalPill")) $("#pksSmTotalPill").textContent = `${p} Posts · ${r} Reels · ${st} Stories / mo`;
+  }
+
+  function pksRenderScopes() {
+    const row = $("#pksScopeRow");
+    if (!row) return;
+    row.innerHTML = PKS_SCOPE_OPTIONS.map((sc) => {
+      const active = (WE.pksScopes || []).includes(sc);
+      return `<button type="button" class="pkh-chip ${active ? "active" : ""}" data-pks-scope="${escapeHtml(sc)}"><i class="fa-solid ${active ? "fa-check" : "fa-plus"}"></i> ${escapeHtml(sc)}</button>`;
+    }).join("");
+  }
+
+  function pksRenderPlatformMatrix() {
+    const chips = $("#pksPlatChips");
+    const box = $("#pksPlatMatrix");
+    if (chips) {
+      chips.innerHTML = PKS_PLATFORMS.map((name) => {
+        const active = (WE.pksPlatforms || []).some((x) => x.name === name);
+        return `<button type="button" class="pkh-chip ${active ? "active" : ""}" data-pks-plat="${escapeHtml(name)}"><i class="fa-solid ${active ? "fa-check" : "fa-plus"}"></i> ${escapeHtml(name)}</button>`;
+      }).join("");
+    }
+    if (!box) return;
+    const plats = WE.pksPlatforms || [];
+    if (!plats.length) {
+      box.innerHTML = `<p class="muted" style="margin:8px 0">Select at least one platform chip above to set monthly targets.</p>`;
+      pksUpdateSocialRollupPill();
+      return;
+    }
+    box.innerHTML = `<div class="table-scroll"><table class="pkh-plat-table">
+      <thead><tr><th>Platform</th><th>Handle / URL</th><th style="width:72px">Posts</th><th style="width:72px">Reels</th><th style="width:72px">Stories</th></tr></thead>
+      <tbody>${plats.map((p, idx) => `<tr data-pks-pidx="${idx}">
+        <td><b>${escapeHtml(p.name)}</b></td>
+        <td><input type="text" class="pks-phandle" value="${escapeHtml(p.handle || "")}" placeholder="@handle" /></td>
+        <td><input type="number" min="0" class="pks-pposts" value="${Number(p.posts) || 0}" /></td>
+        <td><input type="number" min="0" class="pks-preels" value="${Number(p.reels) || 0}" /></td>
+        <td><input type="number" min="0" class="pks-pstories" value="${Number(p.stories) || 0}" /></td>
+      </tr>`).join("")}</tbody>
+    </table></div>`;
+    pksUpdateSocialRollupPill();
+  }
+
+  function setPksModalType(type) {
+    const norm = type === "Management" ? "Management" : "PostReel";
+    const isSM = norm === "Management";
+    if ($("#pksType")) $("#pksType").value = norm;
+    $$("#pksTypeSwitch .we-cat-pill").forEach((b) => b.classList.toggle("active", b.dataset.pksType === norm));
+    if ($("#pksPostBuilder")) $("#pksPostBuilder").hidden = isSM;
+    if ($("#pksSocialBuilder")) $("#pksSocialBuilder").hidden = !isSM;
+    const isEdit = !!$("#pksEditId")?.value;
+    if ($("#pksModalTitle")) {
+      $("#pksModalTitle").textContent = isEdit
+        ? (isSM ? "Edit Social Media Handling" : "Edit Post Package")
+        : (isSM ? "Add Social Media Handling" : "Add Post Package");
+    }
+    if ($("#pksModalSubtitle")) {
+      $("#pksModalSubtitle").textContent = isSM
+        ? "Configure platforms, monthly publishing targets & ad management."
+        : "Configure Posts, Reels, Stories & Festival Posts deliverables.";
+    }
+    if ($("#pksName")) {
+      $("#pksName").placeholder = isSM ? "e.g. Full Instagram & YouTube Handling" : "e.g. Monthly 12 Posts + 4 Reels Pack";
+    }
+  }
+
+  function openPkgTypePicker() {
+    if ($("#pkgTypePickerOverlay")) $("#pkgTypePickerOverlay").hidden = false;
+  }
+
+  async function openPkgSmartModal(type = "PostReel", existing = null) {
+    if (can("clients") && (!state.clients || !state.clients.length)) {
+      try { state.clients = await Api.getClients("all"); } catch (_) {}
+    }
+    if (can("payments") && (!state.payments || !state.payments.length)) {
+      try { state.payments = await Api.getPayments(); } catch (_) {}
+    }
+    pksPopulateClientDirectory();
+
+    const pkgType = existing ? (existing.type === "Management" ? "Management" : "PostReel") : (type === "Management" ? "Management" : "PostReel");
+    $("#pksForm")?.reset();
+    $("#pksEditId").value = existing?.id || "";
+    $("#pksTypeSwitch").hidden = !!existing;
+    $("#pksClientId").value = existing?.clientId || "";
+    if ($("#pksClientIdBadge")) {
+      $("#pksClientIdBadge").textContent = existing?.clientId || "";
+      $("#pksClientIdBadge").hidden = !existing?.clientId;
+    }
+    $("#pksBusinessName").value = existing?.businessName || "";
+    $("#pksClientName").value = existing?.clientName || "";
+    $("#pksMobile").value = existing?.clientMobile || "";
+    $("#pksInstagram").value = existing?.instagram || "";
+    $("#pksName").value = existing?.name || "";
+    $("#pksCycle").value = existing?.billingCycle || "Monthly";
+    $("#pksStatus").value = existing?.status || "Active";
+    const startVal = existing?.startDate || todayStr();
+    $("#pksStart").value = startVal;
+    $("#pksEnd").value = existing?.endDate || pksCalcEndDate(startVal, $("#pksCycle").value);
+    $("#pksEnd").dataset.manual = existing?.endDate ? "1" : "";
+    const showMoney = can("payments");
+    if ($("#pksAmountGroup")) $("#pksAmountGroup").hidden = !showMoney;
+    if ($("#pksAmount")) $("#pksAmount").value = existing ? (Number(existing.totalAmount) || 0) : 0;
+    $("#pksManager").value = existing?.accountManager || state.user?.name || "";
+    $("#pksNotes").value = existing?.notes || "";
+
+    // Post builder values
+    $("#pksPostsCount").value = existing ? (Number(existing.posts?.total) || 0) : 12;
+    $("#pksPostsCycle").value = existing?.posts?.cycle || "Month";
+    $("#pksReelsCount").value = existing ? (Number(existing.reels?.total) || 0) : 4;
+    $("#pksReelsCycle").value = existing?.reels?.cycle || "Month";
+    $("#pksStoriesCount").value = existing ? (Number(existing.stories?.total) || 0) : 4;
+    $("#pksStoriesCycle").value = existing?.stories?.cycle || "Month";
+    $("#pksFestCount").value = existing ? (Number(existing.festivalPosts?.total) || 0) : 0;
+    $("#pksFestCycle").value = existing?.festivalPosts?.cycle || "Month";
+    $("#pksAutoGen").checked = existing ? existing.autoGenerateDeliverables !== false : true;
+    pksUpdatePostTotalPill();
+
+    // Social handling builder values
+    WE.pksScopes = existing && Array.isArray(existing.handlingScopes) && existing.handlingScopes.length
+      ? [...existing.handlingScopes]
+      : ["Content Creation", "Publishing & Scheduling"];
+    WE.pksPlatforms = existing && Array.isArray(existing.platforms) && existing.platforms.length
+      ? existing.platforms.map((pl) => ({
+          name: pl.name,
+          active: pl.active !== false,
+          handle: pl.handle || "",
+          posts: Number(pl.posts) || 0,
+          reels: Number(pl.reels) || 0,
+          stories: Number(pl.stories) || 0
+        }))
+      : [{ name: "Instagram", active: true, handle: existing?.instagram || "", posts: 12, reels: 4, stories: 15 }];
+    pksRenderScopes();
+    pksRenderPlatformMatrix();
+
+    const adsOn = !!existing?.adsIncluded;
+    $("#pksAdsIncluded").checked = adsOn;
+    $("#pksAdsFields").hidden = !adsOn;
+    $("#pksClientAdBudget").value = Number(existing?.clientAdBudget) || 0;
+    $("#pksAgencyAdFee").value = Number(existing?.agencyAdFee) || 0;
+
+    setPksModalType(pkgType);
+    if ($("#pkgTypePickerOverlay")) $("#pkgTypePickerOverlay").hidden = true;
+    if ($("#pkgSmartModalOverlay")) $("#pkgSmartModalOverlay").hidden = false;
+  }
+
   function initWorkEngineUI() {
-    $("#workAddSingleBtn")?.addEventListener("click", () => openWorkEngineModal("single"));
-    $("#workAddInternalBtn")?.addEventListener("click", () => openWorkEngineModal("internal"));
+    $("#workAddSingleBtn")?.addEventListener("click", () => {
+      if (state.workTab === "package") {
+        if (WE.pkgSubTab === "post") openPkgSmartModal("PostReel");
+        else if (WE.pkgSubTab === "social") openPkgSmartModal("Management");
+        else openPkgTypePicker();
+        return;
+      }
+      openWorkEngineModal(state.workTab === "internal" ? "internal" : "single");
+    });
+    $("#workPkgAddSmBtn")?.addEventListener("click", () => openPkgSmartModal("Management"));
+    $("#workPkgAddPostBtn")?.addEventListener("click", () => openPkgSmartModal("PostReel"));
+    $("#closePkgTypePicker")?.addEventListener("click", () => { $("#pkgTypePickerOverlay").hidden = true; });
+    $("#pkgTypePickerOverlay")?.addEventListener("click", (e) => {
+      if (e.target.id === "pkgTypePickerOverlay") { $("#pkgTypePickerOverlay").hidden = true; return; }
+      const pick = e.target.closest("[data-pkh-choose]");
+      if (pick) openPkgSmartModal(pick.dataset.pkhChoose);
+    });
+    $("#closePksModal")?.addEventListener("click", () => { $("#pkgSmartModalOverlay").hidden = true; });
+    $("#cancelPksModal")?.addEventListener("click", () => { $("#pkgSmartModalOverlay").hidden = true; });
+    $("#pkgSmartModalOverlay")?.addEventListener("click", (e) => { if (e.target.id === "pkgSmartModalOverlay") $("#pkgSmartModalOverlay").hidden = true; });
+    $$("#pksTypeSwitch .we-cat-pill").forEach((b) => b.addEventListener("click", () => setPksModalType(b.dataset.pksType)));
+
+    $("#pksClientQuick")?.addEventListener("change", () => {
+      const rec = paymentClientDirectory().find((c) => c.key === $("#pksClientQuick").value);
+      if (rec) pksApplyClientMatch(rec);
+    });
+    $("#pksBusinessName")?.addEventListener("input", () => {
+      const q = $("#pksBusinessName").value.trim().toLowerCase();
+      if (!q) return;
+      const rec = paymentClientDirectory().find((c) => (c.businessName || "").toLowerCase() === q);
+      if (rec) pksApplyClientMatch(rec);
+    });
+    const autoEndUpdate = () => {
+      if ($("#pksEnd") && !$("#pksEnd").dataset.manual) {
+        $("#pksEnd").value = pksCalcEndDate($("#pksStart").value, $("#pksCycle").value);
+      }
+    };
+    $("#pksStart")?.addEventListener("change", autoEndUpdate);
+    $("#pksCycle")?.addEventListener("change", autoEndUpdate);
+    $("#pksEnd")?.addEventListener("input", () => { if ($("#pksEnd")) $("#pksEnd").dataset.manual = $("#pksEnd").value ? "1" : ""; });
+
+    ["#pksPostsCount", "#pksReelsCount", "#pksStoriesCount", "#pksFestCount"].forEach((sel) => {
+      $(sel)?.addEventListener("input", pksUpdatePostTotalPill);
+    });
+    $("#pksScopeRow")?.addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-pks-scope]");
+      if (!chip) return;
+      const sc = chip.dataset.pksScope;
+      const idx = WE.pksScopes.indexOf(sc);
+      if (idx >= 0) WE.pksScopes.splice(idx, 1);
+      else WE.pksScopes.push(sc);
+      pksRenderScopes();
+    });
+    $("#pksPlatChips")?.addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-pks-plat]");
+      if (!chip) return;
+      const name = chip.dataset.pksPlat;
+      const idx = WE.pksPlatforms.findIndex((x) => x.name === name);
+      if (idx >= 0) WE.pksPlatforms.splice(idx, 1);
+      else WE.pksPlatforms.push({ name, active: true, handle: name === "Instagram" ? ($("#pksInstagram")?.value.trim() || "") : "", posts: 0, reels: 0, stories: 0 });
+      pksRenderPlatformMatrix();
+    });
+    $("#pksPlatMatrix")?.addEventListener("input", (e) => {
+      const row = e.target.closest("tr[data-pks-pidx]");
+      if (!row) return;
+      const item = WE.pksPlatforms[Number(row.dataset.pksPidx)];
+      if (!item) return;
+      item.handle = row.querySelector(".pks-phandle")?.value.trim() || "";
+      item.posts = Number(row.querySelector(".pks-pposts")?.value) || 0;
+      item.reels = Number(row.querySelector(".pks-preels")?.value) || 0;
+      item.stories = Number(row.querySelector(".pks-pstories")?.value) || 0;
+      pksUpdateSocialRollupPill();
+    });
+    $("#pksAdsIncluded")?.addEventListener("change", () => {
+      if ($("#pksAdsFields")) $("#pksAdsFields").hidden = !$("#pksAdsIncluded").checked;
+    });
+
+    $("#pksForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const saveBtn = $("#savePksBtn");
+      const editId = $("#pksEditId").value;
+      const type = $("#pksType").value === "Management" ? "Management" : "PostReel";
+      const isSM = type === "Management";
+      if (isSM && !WE.pksPlatforms.length) {
+        showToast("At least one social platform select karo", "error");
+        return;
+      }
+      const existing = editId ? WE.packages.find((x) => x.id === editId) : null;
+      const payload = {
+        type,
+        clientId: $("#pksClientId").value.trim(),
+        businessName: $("#pksBusinessName").value.trim(),
+        clientName: $("#pksClientName").value.trim(),
+        clientMobile: $("#pksMobile").value.trim(),
+        instagram: $("#pksInstagram").value.trim(),
+        name: $("#pksName").value.trim(),
+        billingCycle: $("#pksCycle").value,
+        status: $("#pksStatus").value,
+        startDate: $("#pksStart").value,
+        endDate: $("#pksEnd").value,
+        accountManager: $("#pksManager").value.trim(),
+        notes: $("#pksNotes").value.trim(),
+        autoGenerateDeliverables: isSM ? true : $("#pksAutoGen").checked
+      };
+      if (can("payments")) payload.totalAmount = Number($("#pksAmount").value) || 0;
+
+      if (isSM) {
+        const plats = WE.pksPlatforms.map((pl) => ({ ...pl, active: true }));
+        const sumPosts = plats.reduce((s, x) => s + (Number(x.posts) || 0), 0);
+        const sumReels = plats.reduce((s, x) => s + (Number(x.reels) || 0), 0);
+        const sumStories = plats.reduce((s, x) => s + (Number(x.stories) || 0), 0);
+        payload.handlingScopes = [...WE.pksScopes];
+        payload.platforms = plats;
+        payload.posts = { total: sumPosts, done: existing?.posts?.done || 0, cycle: "Month" };
+        payload.reels = { total: sumReels, done: existing?.reels?.done || 0, cycle: "Month" };
+        payload.stories = { total: sumStories, done: existing?.stories?.done || 0, cycle: "Month" };
+        payload.adsIncluded = $("#pksAdsIncluded").checked;
+        if (payload.adsIncluded) {
+          payload.clientAdBudget = Number($("#pksClientAdBudget").value) || 0;
+          payload.agencyAdFee = Number($("#pksAgencyAdFee").value) || 0;
+        }
+      } else {
+        payload.posts = { total: Number($("#pksPostsCount").value) || 0, done: existing?.posts?.done || 0, cycle: $("#pksPostsCycle").value };
+        payload.reels = { total: Number($("#pksReelsCount").value) || 0, done: existing?.reels?.done || 0, cycle: $("#pksReelsCycle").value };
+        payload.stories = { total: Number($("#pksStoriesCount").value) || 0, done: existing?.stories?.done || 0, cycle: $("#pksStoriesCycle").value };
+        payload.festivalPosts = { total: Number($("#pksFestCount").value) || 0, done: existing?.festivalPosts?.done || 0, cycle: $("#pksFestCycle").value };
+      }
+
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        if (editId) {
+          await Api.updatePackage(editId, payload);
+          showToast("Package updated", "success");
+        } else {
+          await Api.createPackage(payload);
+          showToast("Package created & deliverables synced", "success");
+          WE.pkgSubTab = isSM ? "social" : "post";
+        }
+        $("#pkgSmartModalOverlay").hidden = true;
+        if (can("payments")) { try { state.payments = await Api.getPayments(); } catch (_) {} }
+        if (can("clients")) { try { state.clients = await Api.getClients("all"); } catch (_) {} }
+        await renderWorkEngineView("package");
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    });
+
+    $("#weViewToggleBtn")?.addEventListener("click", () => {
+      WE.layout = WE.layout === "kanban" ? "list" : "kanban";
+      renderWorkEngineView(state.workTab);
+    });
     $("#closeWeModal")?.addEventListener("click", () => { $("#workEngineModalOverlay").hidden = true; });
     $("#cancelWeModal")?.addEventListener("click", () => { $("#workEngineModalOverlay").hidden = true; });
     $("#workEngineModalOverlay")?.addEventListener("click", (e) => { if (e.target.id === "workEngineModalOverlay") $("#workEngineModalOverlay").hidden = true; });
@@ -6124,9 +6889,9 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         internalNotes: $("#weInternalNotes").value.trim(),
         assigneeIds
       };
-      if (can("payments") && cat !== "internal" && amountVal > 0) {
+      if (can("payments") && cat !== "internal") {
         payload.amount = amountVal;
-        payload.paymentStatus = $("#wePaymentStatus").value === "Free" ? "Pending" : $("#wePaymentStatus").value;
+        payload.paymentStatus = amountVal <= 0 ? "Free" : ($("#wePaymentStatus").value === "Free" ? "Pending" : $("#wePaymentStatus").value);
       }
       if (!$("#weEditId").value && WE.pendingFiles.length) payload.referenceFiles = WE.pendingFiles;
 
@@ -6155,20 +6920,20 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         client: $("#weClientFilter")?.value || "all",
         assignee: $("#weAssigneeFilter")?.value || "all",
         status: $("#weStatusFilter")?.value || "all",
-        priority: $("#wePriorityFilter")?.value || "all",
-        from: $("#weDateFrom")?.value || "",
-        to: $("#weDateTo")?.value || ""
+        priority: "all",
+        from: "",
+        to: ""
       };
       renderWorkEngineView(state.workTab);
     };
     $("#weSearch")?.addEventListener("input", debounce(refilter, 250));
-    ["#weCategoryFilter", "#weClientFilter", "#weAssigneeFilter", "#weStatusFilter", "#wePriorityFilter", "#weDateFrom", "#weDateTo"].forEach((s) => {
+    ["#weCategoryFilter", "#weClientFilter", "#weAssigneeFilter", "#weStatusFilter"].forEach((s) => {
       $(s)?.addEventListener("change", refilter);
     });
     $("#weResetFilters")?.addEventListener("click", () => {
       WE.filters = { search: "", category: "all", client: "all", assignee: "all", status: "all", priority: "all", from: "", to: "" };
-      ["#weSearch", "#weDateFrom", "#weDateTo"].forEach((s) => { if ($(s)) $(s).value = ""; });
-      ["#weCategoryFilter", "#weClientFilter", "#weAssigneeFilter", "#weStatusFilter", "#wePriorityFilter"].forEach((s) => { if ($(s)) $(s).value = "all"; });
+      if ($("#weSearch")) $("#weSearch").value = "";
+      ["#weCategoryFilter", "#weClientFilter", "#weAssigneeFilter", "#weStatusFilter"].forEach((s) => { if ($(s)) $(s).value = "all"; });
       renderWorkEngineView(state.workTab);
     });
 
@@ -6191,7 +6956,11 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
 
       const editBtn = e.target.closest("[data-we-edit]");
       if (editBtn) {
-        const w = WE.items.find((x) => x.id === editBtn.dataset.weEdit);
+        const eid = editBtn.dataset.weEdit;
+        const dash = WE.dashboard || {};
+        const pool = [...(WE.items || []), ...(dash.myWork || []), ...(dash.recentWork || []), ...(dash.upcomingDeadlines || []), ...(dash.overdueWork || [])];
+        let w = pool.find((x) => x.id === eid);
+        if (!w) { try { w = (await Api.workEngineDetail(eid)).work; } catch (_) {} }
         if (w) openWorkEngineModal(w.category, w);
         return;
       }
@@ -6204,6 +6973,48 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
           showToast("Work deleted", "success");
           await renderWorkEngineView(state.workTab);
         });
+        return;
+      }
+
+      const openFormBtn = e.target.closest("[data-pkh-open-form]");
+      if (openFormBtn) {
+        openPkgSmartModal(openFormBtn.dataset.pkhOpenForm);
+        return;
+      }
+
+      const subTabBtn = e.target.closest("[data-we-pkg-sub]");
+      if (subTabBtn) {
+        WE.pkgSubTab = subTabBtn.dataset.wePkgSub || "dashboard";
+        renderWePackageView($("#workSummary"), $("#workEngineBody"), WE.packages);
+        return;
+      }
+
+      const editPkgBtn = e.target.closest("[data-we-edit-pkg]");
+      if (editPkgBtn) {
+        const pkg = WE.packages.find((x) => x.id === editPkgBtn.dataset.weEditPkg);
+        if (pkg) openPkgSmartModal(pkg.type === "Management" ? "Management" : "PostReel", pkg);
+        return;
+      }
+
+      const renewPkgBtn = e.target.closest("[data-we-renew-pkg]");
+      if (renewPkgBtn) {
+        const pid = renewPkgBtn.dataset.weRenewPkg;
+        const pkg = WE.packages.find((x) => x.id === pid);
+        openConfirm("Renew Package", `Renew "${pkg?.name || pid}" for next billing cycle? New package cycle + deliverables will be created cleanly.`, async () => {
+          await Api.workEngineRenewPackage(pid);
+          if (can("payments")) { try { state.payments = await Api.getPayments(); } catch (_) {} }
+          showToast("Package renewed for next cycle", "success");
+          await renderWorkEngineView("package");
+        }, "Renew Cycle", true);
+        return;
+      }
+
+      const openPkgBtn = e.target.closest("[data-we-open-pkg]");
+      if (openPkgBtn) {
+        const viewKind = openPkgBtn.dataset.wePkgKind || "packages";
+        const pkgId = openPkgBtn.dataset.weOpenPkg;
+        window.location.hash = `${viewKind}/${pkgId}`;
+        setActiveView(viewKind, pkgId);
         return;
       }
 
@@ -6243,7 +7054,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     // Delegated clicks & submits inside Universal Work Detail Page
     const dp = $("#workDetailPage");
     dp?.addEventListener("click", async (e) => {
-      if (e.target.closest("#wdBackBtn")) { window.location.hash = "work/dashboard"; setActiveView("work", "dashboard"); return; }
+      if (e.target.closest("#wdBackBtn")) { window.location.hash = "work/all"; setActiveView("work", "all"); return; }
       const tabBtn = e.target.closest("[data-wd-tab]");
       if (tabBtn) { WE.detailTab = tabBtn.dataset.wdTab; drawWorkDetail(); return; }
       const stageBtn = e.target.closest("[data-wd-stage]");
@@ -8527,15 +9338,25 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   const WEEK = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
   const pad = (n) => String(n).padStart(2, "0");
   const iso = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`;
-  const parse = (s) => {
+  const isoMonth = (y, m) => `${y}-${pad(m + 1)}`;
+  const parse = (s, isMonth = false) => {
+    if (isMonth) {
+      const m = /^(\d{4})-(\d{2})$/.exec(s || "");
+      return m ? { y: +m[1], m: +m[2] - 1, d: 1 } : null;
+    }
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || "");
     return m ? { y: +m[1], m: +m[2] - 1, d: +m[3] } : null;
   };
-  const fmt = (s) => { const p = parse(s); return p ? `${pad(p.d)} ${SHORT[p.m]} ${p.y}` : ""; };
+  const fmt = (s, isMonth = false) => {
+    const p = parse(s, isMonth);
+    if (!p) return "";
+    return isMonth ? `${MONTHS[p.m]} ${p.y}` : `${pad(p.d)} ${SHORT[p.m]} ${p.y}`;
+  };
   const todayIso = () => { const t = new Date(); return iso(t.getFullYear(), t.getMonth(), t.getDate()); };
+  const thisMonthIso = () => { const t = new Date(); return isoMonth(t.getFullYear(), t.getMonth()); };
   const CAL_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
 
-  let cur = null; // { inp, btn, pop, view, y, m }
+  let cur = null; // { inp, btn, pop, view, y, m, isMonth }
 
   function closePicker() {
     if (!cur) return;
@@ -8563,11 +9384,11 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   function render() {
-    const { inp, pop, view, y, m } = cur;
+    const { inp, pop, view, y, m, isMonth } = cur;
     const sel = inp.value;
-    const today = todayIso();
+    const today = isMonth ? thisMonthIso() : todayIso();
     let html = "";
-    if (view === "days") {
+    if (view === "days" && !isMonth) {
       html += `<div class="dp-head">
         <button type="button" class="dp-nav" data-dp="prev" aria-label="Previous month">‹</button>
         <button type="button" class="dp-title" data-dp="months">${MONTHS[m]} ${y} <span>▾</span></button>
@@ -8592,19 +9413,25 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         <button type="button" class="dp-nav" data-dp="prev-year" aria-label="Previous year">‹</button>
         <span class="dp-title static">${y}</span>
         <button type="button" class="dp-nav" data-dp="next-year" aria-label="Next year">›</button></div><div class="dp-months">`;
-      const sp = parse(sel);
-      html += MONTHS.map((n, i) => `<button type="button" class="dp-mon ${sp && sp.y === y && sp.m === i ? "sel" : ""}" data-dp-month="${i}">${SHORT[i]}</button>`).join("");
+      const sp = parse(sel, isMonth);
+      html += MONTHS.map((n, i) => {
+        const monIso = isoMonth(y, i);
+        const ok = !isMonth || inRange(inp, monIso);
+        return `<button type="button" class="dp-mon ${sp && sp.y === y && sp.m === i ? "sel" : ""}" data-dp-month="${i}" ${ok ? "" : "disabled"}>${SHORT[i]}</button>`;
+      }).join("");
       html += "</div>";
     }
     html += `<div class="dp-foot">${inp.required ? "<span></span>" : `<button type="button" class="dp-link" data-dp="clear">Clear</button>`}
-      <button type="button" class="dp-link" data-dp="today" ${inRange(inp, today) ? "" : "disabled"}>Today</button></div>`;
+      <button type="button" class="dp-link" data-dp="today" ${inRange(inp, today) ? "" : "disabled"}>${isMonth ? "This month" : "Today"}</button></div>`;
     pop.innerHTML = html;
   }
 
   function openPicker(inp, btn) {
     closePicker();
     if (!inp.isConnected || inp.disabled) return;
-    const p = parse(inp.value) || parse(todayIso());
+    const isMonth = inp.dataset.dpMode === "month";
+    const fallback = isMonth ? thisMonthIso() : todayIso();
+    const p = parse(inp.value, isMonth) || parse(fallback, isMonth);
     const pop = document.createElement("div");
     pop.className = "dp-pop";
     pop.addEventListener("mousedown", (e) => e.preventDefault());
@@ -8612,7 +9439,10 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       const day = e.target.closest("[data-dp-day]");
       if (day) { choose(day.dataset.dpDay); return; }
       const mon = e.target.closest("[data-dp-month]");
-      if (mon) { cur.m = +mon.dataset.dpMonth; cur.view = "days"; render(); return; }
+      if (mon) {
+        if (cur.isMonth) { choose(isoMonth(cur.y, +mon.dataset.dpMonth)); return; }
+        cur.m = +mon.dataset.dpMonth; cur.view = "days"; render(); return;
+      }
       const a = e.target.closest("[data-dp]");
       if (!a) return;
       const act = a.dataset.dp;
@@ -8621,12 +9451,12 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       else if (act === "prev-year") { cur.y--; render(); }
       else if (act === "next-year") { cur.y++; render(); }
       else if (act === "months") { cur.view = "months"; render(); }
-      else if (act === "today") choose(todayIso());
+      else if (act === "today") choose(cur.isMonth ? thisMonthIso() : todayIso());
       else if (act === "clear") choose("");
     });
     document.body.appendChild(pop);
     btn.classList.add("open");
-    cur = { inp, btn, pop, view: "days", y: p.y, m: p.m };
+    cur = { inp, btn, pop, view: isMonth ? "months" : "days", y: p.y, m: p.m, isMonth };
     render();
 
     const r = btn.getBoundingClientRect();
@@ -8640,8 +9470,10 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   function enhance(inp) {
-    if (inp.dataset.dp || inp.type !== "date" || inp.hasAttribute("data-native")) return;
+    if (inp.dataset.dp || (inp.type !== "date" && inp.type !== "month") || inp.hasAttribute("data-native")) return;
+    const isMonth = inp.type === "month";
     inp.dataset.dp = "1";
+    inp.dataset.dpMode = isMonth ? "month" : "date";
     const wrap = document.createElement("span");
     wrap.className = "cs-wrap";
     const btn = document.createElement("button");
@@ -8660,8 +9492,8 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     inp.tabIndex = -1;
 
     const refresh = () => {
-      const t = fmt(inp.value);
-      label.textContent = t || inp.getAttribute("placeholder") || "Select date";
+      const t = fmt(inp.value, isMonth);
+      label.textContent = t || inp.getAttribute("placeholder") || (isMonth ? "Select month" : "Select date");
       label.classList.toggle("dp-empty", !t);
     };
     const syncAttrs = () => {
@@ -8698,8 +9530,8 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   window.addEventListener("resize", closePicker);
 
   const scan = (root) => {
-    if (root.matches && root.matches('input[type="date"]')) enhance(root);
-    if (root.querySelectorAll) root.querySelectorAll('input[type="date"]').forEach(enhance);
+    if (root.matches && root.matches('input[type="date"], input[type="month"]')) enhance(root);
+    if (root.querySelectorAll) root.querySelectorAll('input[type="date"], input[type="month"]').forEach(enhance);
   };
   const start = () => {
     scan(document);

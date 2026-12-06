@@ -20,6 +20,8 @@ function mountWorkRoutes(app, deps) {
     syncMirroredPayment,
     removeMirroredPayment,
     normalizeOneTimeJob,
+    normalizePackage,
+    enrichPackage,
     normalizePaymentHistoryEntry,
     buildClients,
     nextId
@@ -857,6 +859,7 @@ function mountWorkRoutes(app, deps) {
       const scopeKeys = await allowedClientKeys(req.user);
       if (!(await canAccessWorkRow(db, req.user, current, scopeKeys))) return res.status(404).json({ error: "Not found." });
 
+      await db.query("UPDATE tasks SET work_id = NULL WHERE work_id = $1", [current.id]);
       await db.query("DELETE FROM work_items WHERE id = $1", [current.id]);
       if (current.one_time_job_id) {
         const data = await loadData();
@@ -1127,6 +1130,136 @@ function mountWorkRoutes(app, deps) {
       if (req.query.client) list = list.filter((r) => [r.client_key, r.client_id, r.client_name].includes(req.query.client));
       if (req.query.status && req.query.status !== "all") list = list.filter((r) => r.status === req.query.status);
       res.json(list);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  /* ---------------------- Packages Dashboard & Renewal ------------------ */
+  app.get("/api/work-engine/packages/dashboard", async (req, res) => {
+    try {
+      const db = dbq();
+      const scopeKeys = await allowedClientKeys(req.user);
+      const includeMoney = canMoney(req.user);
+      const data = await loadData();
+      const today = istToday();
+      const weekAhead = (() => {
+        const d = new Date(today + "T00:00:00Z");
+        d.setUTCDate(d.getUTCDate() + 10);
+        return d.toISOString().slice(0, 10);
+      })();
+
+      const packages = (data.packages || [])
+        .filter((p) => scopeKeys === null || [p.clientId, p.clientMobile, p.clientName].filter(Boolean).some((k) => scopeKeys.has(String(k))))
+        .map((p) => (enrichPackage ? enrichPackage(p) : p));
+
+      const { rows: dlvRows } = await db.query("SELECT * FROM work_deliverables ORDER BY package_id, deliverable_kind, slot_index");
+      const dlvByPkg = new Map();
+      for (const d of dlvRows) {
+        if (!dlvByPkg.has(d.package_id)) dlvByPkg.set(d.package_id, []);
+        dlvByPkg.get(d.package_id).push(d);
+      }
+
+      const enrichItem = (p) => {
+        const list = dlvByPkg.get(p.id) || [];
+        const delivered = list.filter((d) => d.status === "Delivered").length;
+        const out = {
+          ...p,
+          packageCategory: p.type === "Management" ? "social" : "post",
+          deliverableTotal: list.length || (p.progress?.total ?? 0),
+          deliverableDone: list.length ? delivered : (p.progress?.done ?? 0),
+          expiringSoon: p.status === "Active" && !!p.endDate && p.endDate <= weekAhead
+        };
+        if (!includeMoney) {
+          delete out.totalAmount; delete out.paidAmount; delete out.pendingAmount; delete out.paymentHistory; delete out.paymentStatus;
+          delete out.clientAdBudget; delete out.agencyAdFee;
+        }
+        return out;
+      };
+
+      const postPackages = packages.filter((p) => p.type !== "Management").map(enrichItem);
+      const socialPackages = packages.filter((p) => p.type === "Management").map(enrichItem);
+      const allEnriched = [...postPackages, ...socialPackages];
+      const activeAll = allEnriched.filter((p) => p.status === "Active");
+      const expiringSoon = activeAll
+        .filter((p) => p.endDate && p.endDate <= weekAhead)
+        .sort((a, b) => String(a.endDate).localeCompare(String(b.endDate)));
+
+      const totalDeliverables = allEnriched.reduce((s, p) => s + (p.deliverableTotal || 0), 0);
+      const deliveredCount = allEnriched.reduce((s, p) => s + (p.deliverableDone || 0), 0);
+
+      res.json({
+        summary: {
+          totalPackages: allEnriched.length,
+          totalActive: activeAll.length,
+          postActive: postPackages.filter((p) => p.status === "Active").length,
+          socialActive: socialPackages.filter((p) => p.status === "Active").length,
+          renewalsDueSoon: expiringSoon.length,
+          totalDeliverables,
+          deliveredCount,
+          overallPct: totalDeliverables ? Math.round((deliveredCount / totalDeliverables) * 100) : 0
+        },
+        postPackages,
+        socialPackages,
+        expiringSoon
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/work-engine/packages/:id/renew", async (req, res) => {
+    try {
+      if (!userCanManageAllWork(req.user) && !(await userCan(req.user, "payments", "create"))) {
+        return res.status(403).json({ error: "Package renew karva permission nathi." });
+      }
+      const data = await loadData();
+      const idx = (data.packages || []).findIndex((p) => p.id === req.params.id);
+      if (idx === -1) return res.status(404).json({ error: "Package malyu nahi." });
+      const oldPkg = data.packages[idx];
+      const baseStart = validDateStr(oldPkg.endDate)
+        ? (() => {
+            const d = new Date(oldPkg.endDate + "T00:00:00Z");
+            d.setUTCDate(d.getUTCDate() + 1);
+            return d.toISOString().slice(0, 10);
+          })()
+        : istToday();
+      const addMonths = oldPkg.billingCycle === "Quarterly" ? 3 : 1;
+      const startDt = new Date(baseStart + "T00:00:00Z");
+      startDt.setUTCMonth(startDt.getUTCMonth() + addMonths);
+      startDt.setUTCDate(startDt.getUTCDate() - 1);
+      const nextEnd = startDt.toISOString().slice(0, 10);
+
+      const cleanInput = {
+        ...oldPkg,
+        status: "Active",
+        startDate: validDateStr(req.body?.startDate) || baseStart,
+        endDate: validDateStr(req.body?.endDate) || nextEnd,
+        paymentHistory: [],
+        works: [],
+        uploads: [],
+        ads: [],
+        posts: oldPkg.posts ? { total: Number(oldPkg.posts.total) || 0, done: 0, legacyDone: 0, cycle: oldPkg.posts.cycle || "Month" } : undefined,
+        reels: oldPkg.reels ? { total: Number(oldPkg.reels.total) || 0, done: 0, legacyDone: 0, cycle: oldPkg.reels.cycle || "Month" } : undefined,
+        stories: oldPkg.stories ? { total: Number(oldPkg.stories.total) || 0, done: 0, legacyDone: 0, cycle: oldPkg.stories.cycle || "Month" } : undefined,
+        festivalPosts: oldPkg.festivalPosts ? { total: Number(oldPkg.festivalPosts.total) || 0, done: 0, legacyDone: 0, cycle: oldPkg.festivalPosts.cycle || "Month" } : undefined
+      };
+      const renewed = normalizePackage(cleanInput, {});
+      renewed.id = nextId(data.packages, "PKG");
+      renewed.createdAt = new Date().toISOString();
+      if (oldPkg.status === "Active") {
+        data.packages[idx] = { ...oldPkg, status: "Completed" };
+      }
+      data.packages.push(renewed);
+      syncMirroredPayment(data, renewed, "package");
+      await saveData(data);
+
+      let gen = { createdDeliverables: 0, totalDeliverables: 0 };
+      if (renewed.autoGenerateDeliverables !== false) {
+        gen = await generateDeliverablesForPackage(dbq(), renewed, req.user, true);
+      }
+      await logActivity(dbq(), req.user, "package_renewed", "package", renewed.id, `${req.user.name} renewed package "${renewed.name}" for ${renewed.clientName}`);
+      res.status(201).json({ package: enrichPackage ? enrichPackage(renewed) : renewed, deliverables: gen });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
