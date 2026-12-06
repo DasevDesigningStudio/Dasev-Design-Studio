@@ -89,6 +89,10 @@
     charts: { trend: null, cat: null },
     modalContext: null,
     pendingAttachment: null,
+    bundleLoaded: false,
+    bundleAt: 0,
+    dashKey: "",
+    reportKey: "",
     initialized: false
   };
 
@@ -142,7 +146,7 @@
     });
   }
 
-  let metaInflight = null;
+  let bundleInflight = null;
   function applyMeta(m) {
     if (!m) return null;
     mf.meta = m;
@@ -155,12 +159,46 @@
 
   async function ensureMeta(force = false) {
     if (mf.meta && !force) return mf.meta;
-    if (!metaInflight) {
-      metaInflight = api("/api/my-finance/meta")
-        .then((m) => applyMeta(m))
-        .finally(() => { metaInflight = null; });
-    }
-    return metaInflight;
+    await loadBundle(force);
+    return mf.meta;
+  }
+
+  async function loadBundle(force = false) {
+    if (!force && mf.bundleLoaded && (Date.now() - mf.bundleAt < 60000)) return mf;
+    if (bundleInflight && !force) return bundleInflight;
+
+    const q = new URLSearchParams({
+      period: mf.period,
+      scope: mf.scopeFilter,
+      budgetMonth: mf.budgetMonth,
+      reportType: mf.reportType,
+      reportPeriod: mf.reportPeriod
+    });
+    if (mf.period === "custom" && mf.from && mf.to) { q.set("from", mf.from); q.set("to", mf.to); }
+    if (mf.reportPeriod === "custom" && mf.reportFrom && mf.reportTo) { q.set("reportFrom", mf.reportFrom); q.set("reportTo", mf.reportTo); }
+
+    bundleInflight = api(`/api/my-finance/bundle?${q.toString()}`)
+      .then((b) => {
+        if (b.meta) applyMeta(b.meta);
+        mf.accounts = b.accounts || [];
+        if (mf.meta) mf.meta.accounts = mf.accounts;
+        mf.transactions = b.transactions || [];
+        mf.salaries = b.salaries || [];
+        mf.loans = b.loans || [];
+        mf.budgets = b.budgets || [];
+        mf.goals = b.goals || [];
+        mf.auditLogs = b.auditLogs || [];
+        mf.dashboard = b.dashboard || null;
+        mf.reportData = b.reportData || null;
+        mf.dashKey = `${mf.period}|${mf.scopeFilter}|${mf.from}|${mf.to}`;
+        mf.reportKey = `${mf.reportType}|${mf.reportPeriod}|${mf.reportFrom}|${mf.reportTo}`;
+        mf.bundleLoaded = true;
+        mf.bundleAt = Date.now();
+        return mf;
+      })
+      .finally(() => { bundleInflight = null; });
+
+    return bundleInflight;
   }
 
   function bindGlobalListeners() {
@@ -174,6 +212,14 @@
       const nextHash = `#my-finance/${tab}`;
       if (window.location.hash === nextHash) render(tab);
       else window.location.hash = nextHash;
+    });
+
+    $("#mfRefreshBtn")?.addEventListener("click", async () => {
+      try {
+        await loadBundle(true);
+        await render(mf.tab);
+        toast("My Finance synced!", "success");
+      } catch (err) { toast(err.message, "error"); }
     });
 
     $("#mfQuickAddBtn")?.addEventListener("click", () => openTxModal({ txType: mf.tab === "income" ? "income" : "expense", scope: mf.tab === "expenses" && mf.expScopeFilter !== "all" ? mf.expScopeFilter : "personal" }));
@@ -203,25 +249,23 @@
 
     const body = $("#mfBody");
     if (!body) return;
-    body.innerHTML = `<div class="card" style="padding:36px;text-align:center;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i> Loading My Finance…</div>`;
+
+    if (!mf.bundleLoaded) {
+      body.innerHTML = `<div class="card" style="padding:36px;text-align:center;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i> Loading My Finance…</div>`;
+    }
 
     try {
-      if (target === "overview") {
-        await renderOverview();
-      } else {
-        const metaTask = ensureMeta(false);
-        const viewTask =
-          target === "accounts" ? renderAccounts() :
-          target === "transactions" ? renderTransactions() :
-          target === "income" ? renderIncome() :
-          target === "expenses" ? renderExpenses() :
-          target === "salary" ? renderSalary() :
-          target === "lending" ? renderLending() :
-          target === "savings" ? renderSavings() :
-          target === "reports" ? renderReports() :
-          renderSettings();
-        await Promise.all([metaTask, viewTask]);
-      }
+      await loadBundle(false);
+      if (target === "overview") await renderOverview();
+      else if (target === "accounts") renderAccounts();
+      else if (target === "transactions") renderTransactions();
+      else if (target === "income") renderIncome();
+      else if (target === "expenses") renderExpenses();
+      else if (target === "salary") renderSalary();
+      else if (target === "lending") renderLending();
+      else if (target === "savings") renderSavings();
+      else if (target === "reports") await renderReports();
+      else renderSettings();
     } catch (err) {
       body.innerHTML = `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><p style="color:var(--danger);font-weight:600;margin:0">${esc(err.message)}</p><button type="button" class="btn btn-outline btn-sm" data-mf-action="retry-tab"><i class="fa-solid fa-rotate"></i> Retry</button></div>`;
     }
@@ -232,16 +276,18 @@
      ========================================================================= */
   async function renderOverview() {
     destroyCharts();
-    const q = new URLSearchParams({ period: mf.period, scope: mf.scopeFilter });
-    if (!mf.meta) q.set("includeMeta", "1");
-    if (mf.period === "custom" && mf.from && mf.to) { q.set("from", mf.from); q.set("to", mf.to); }
-    const data = await api(`/api/my-finance/dashboard?${q.toString()}`);
-    if (data.meta) applyMeta(data.meta);
-    else if (!mf.meta) await ensureMeta(false);
-    else if (Array.isArray(data.accounts) && data.accounts.length) {
-      mf.accounts = mf.meta.accounts = data.accounts;
+    const wantKey = `${mf.period}|${mf.scopeFilter}|${mf.from}|${mf.to}`;
+    if (!mf.dashboard || mf.dashKey !== wantKey) {
+      const q = new URLSearchParams({ period: mf.period, scope: mf.scopeFilter });
+      if (mf.period === "custom" && mf.from && mf.to) { q.set("from", mf.from); q.set("to", mf.to); }
+      mf.dashboard = await api(`/api/my-finance/dashboard?${q.toString()}`);
+      mf.dashKey = wantKey;
     }
-    mf.dashboard = data;
+    const data = mf.dashboard;
+    if (Array.isArray(data.accounts)) {
+      mf.accounts = data.accounts;
+      if (mf.meta) mf.meta.accounts = mf.accounts;
+    }
     const k = data.kpis;
     const accts = data.accounts || [];
 
@@ -466,8 +512,7 @@
   /* =========================================================================
      2. MULTIPLE BANK & CASH ACCOUNTS
      ========================================================================= */
-  async function renderAccounts() {
-    mf.accounts = await api("/api/my-finance/accounts");
+  function renderAccounts() {
     if (mf.meta) mf.meta.accounts = mf.accounts;
     const active = mf.accounts.filter((a) => a.status !== "closed");
     const bankBal = active.filter((a) => a.account_type !== "cash").reduce((s, a) => s + (Number(a.current_balance) || 0), 0);
@@ -584,8 +629,24 @@
       </div>`;
   }
 
-  async function renderTransactions() {
-    mf.transactions = await fetchFilteredTransactions();
+  function getFilteredTransactions() {
+    const f = mf.txFilters;
+    let rows = mf.transactions || [];
+    if (f.txType && f.txType !== "all") rows = rows.filter((t) => t.tx_type === f.txType);
+    if (f.scope && f.scope !== "all") rows = rows.filter((t) => t.scope === f.scope);
+    if (f.status && f.status !== "all") rows = rows.filter((t) => t.status === f.status);
+    if (f.accountId && f.accountId !== "all") rows = rows.filter((t) => t.account_id === f.accountId || t.to_account_id === f.accountId);
+    if (f.from) rows = rows.filter((t) => String(t.tx_date).slice(0, 10) >= f.from);
+    if (f.to) rows = rows.filter((t) => String(t.tx_date).slice(0, 10) <= f.to);
+    if (f.search) {
+      const q = f.search.toLowerCase();
+      rows = rows.filter((t) => `${t.title || ""} ${t.category || ""} ${t.counterparty || ""} ${t.source || ""} ${t.notes || ""}`.toLowerCase().includes(q));
+    }
+    return rows;
+  }
+
+  function renderTransactions() {
+    const rows = getFilteredTransactions();
     const f = mf.txFilters;
     $("#mfBody").innerHTML = `
       <div class="card mf-toolbar">
@@ -614,9 +675,9 @@
         <input type="date" id="mfTxTo" value="${esc(f.to)}" title="To Date" />
         <button type="button" class="btn btn-ghost btn-sm" data-mf-action="reset-tx-filters"><i class="fa-solid fa-rotate"></i></button>
       </div>
-      <div class="card table-card">
-        <div class="card-head"><h3>Complete Financial Ledger (${mf.transactions.length})</h3><button type="button" class="btn btn-primary btn-sm" data-mf-action="quick-add">+ Add Entry</button></div>
-        ${renderTxTableHtml(mf.transactions)}
+      <div class="card table-card" id="mfTxTableCard">
+        <div class="card-head"><h3>Complete Financial Ledger (${rows.length})</h3><button type="button" class="btn btn-primary btn-sm" data-mf-action="quick-add">+ Add Entry</button></div>
+        ${renderTxTableHtml(rows)}
       </div>
     `;
   }
@@ -624,9 +685,8 @@
   /* =========================================================================
      4. INCOME MANAGEMENT + AGENCY SYNC
      ========================================================================= */
-  async function renderIncome() {
-    const rows = await api("/api/my-finance/transactions?txType=income");
-    mf.transactions = rows;
+  function renderIncome() {
+    const rows = (mf.transactions || []).filter((t) => t.tx_type === "income");
     const completed = rows.filter((r) => r.status === "completed");
     const total = completed.reduce((s, r) => s + (Number(r.amount) || 0), 0);
     const salTotal = completed.filter((r) => r.source === "Monthly Salary" || r.category === "Monthly Salary").reduce((s, r) => s + (Number(r.amount) || 0), 0);
@@ -654,9 +714,8 @@
   /* =========================================================================
      5. EXPENSE MANAGEMENT (Personal / Family / Agency)
      ========================================================================= */
-  async function renderExpenses() {
-    const rows = await api("/api/my-finance/transactions?txType=expense");
-    mf.transactions = rows;
+  function renderExpenses() {
+    const rows = (mf.transactions || []).filter((t) => t.tx_type === "expense");
     const completed = rows.filter((r) => r.status === "completed");
     const sumScope = (sc) => completed.filter((r) => r.scope === sc).reduce((s, r) => s + (Number(r.amount) || 0), 0);
     const filtered = mf.expScopeFilter === "all" ? rows : rows.filter((r) => r.scope === mf.expScopeFilter);
@@ -686,9 +745,8 @@
   /* =========================================================================
      6. SALARY MANAGEMENT
      ========================================================================= */
-  async function renderSalary() {
-    const rows = await api("/api/my-finance/salaries");
-    mf.salaries = rows;
+  function renderSalary() {
+    const rows = mf.salaries || [];
     const totalNet = rows.filter((s) => s.payment_status === "received").reduce((a, b) => a + (Number(b.net_salary) || 0), 0);
     const pendingAmt = rows.filter((s) => s.payment_status !== "received").reduce((a, b) => a + (Number(b.net_salary) || 0), 0);
     const pfTotal = rows.reduce((a, b) => a + (Number(b.pf_deduction) || 0), 0);
@@ -740,9 +798,8 @@
   /* =========================================================================
      7. LENDING & BORROWING (Money Given / Money Taken)
      ========================================================================= */
-  async function renderLending() {
-    mf.loans = await api("/api/my-finance/loans");
-    const given = mf.loans.filter((l) => l.direction === "given");
+  function renderLending() {
+    const given = (mf.loans || []).filter((l) => l.direction === "given");
     const taken = mf.loans.filter((l) => l.direction === "taken");
     const recvOut = given.filter((l) => l.status !== "completed").reduce((s, l) => s + (Number(l.remaining_amount) || 0), 0);
     const payOut = taken.filter((l) => l.status !== "completed").reduce((s, l) => s + (Number(l.remaining_amount) || 0), 0);
@@ -804,14 +861,18 @@
   /* =========================================================================
      8. SAVINGS, BUDGETS & FAMILY FINANCE
      ========================================================================= */
-  async function renderSavings() {
-    const [budgets, goals, txs] = await Promise.all([
-      api(`/api/my-finance/budgets?month=${encodeURIComponent(mf.budgetMonth)}`),
-      api("/api/my-finance/goals"),
-      api("/api/my-finance/transactions?scope=family")
-    ]);
-    mf.budgets = budgets;
-    mf.goals = goals;
+  function renderSavings() {
+    const allExpenses = (mf.transactions || []).filter((t) => t.status === "completed" && t.tx_type === "expense");
+    const budgets = (mf.budgets || []).map((b) => {
+      const m = b.month_key === "recurring" ? mf.budgetMonth : b.month_key;
+      const spent = allExpenses
+        .filter((e) => e.scope === b.scope && String(e.tx_date).slice(0, 7) === m && String(e.category || "").toLowerCase() === String(b.category || "").toLowerCase())
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const limit = Number(b.budget_amount) || 0;
+      return { ...b, activeMonth: m, spent, remaining: limit - spent, pct: limit ? Math.round((spent / limit) * 100) : 0 };
+    });
+    const goals = mf.goals || [];
+    const txs = (mf.transactions || []).filter((t) => t.scope === "family");
     const familyCompleted = txs.filter((t) => t.status === "completed");
     const famInc = familyCompleted.filter((t) => t.tx_type === "income").reduce((s, t) => s + (Number(t.amount) || 0), 0);
     const famExp = familyCompleted.filter((t) => t.tx_type === "expense").reduce((s, t) => s + (Number(t.amount) || 0), 0);
@@ -903,10 +964,14 @@
      9. FINANCIAL REPORTS (15 Reports + CSV & PDF Export)
      ========================================================================= */
   async function renderReports() {
-    const q = new URLSearchParams({ type: mf.reportType, period: mf.reportPeriod });
-    if (mf.reportPeriod === "custom" && mf.reportFrom && mf.reportTo) { q.set("from", mf.reportFrom); q.set("to", mf.reportTo); }
-    const rep = await api(`/api/my-finance/reports?${q.toString()}`);
-    mf.reportData = rep;
+    const wantRepKey = `${mf.reportType}|${mf.reportPeriod}|${mf.reportFrom}|${mf.reportTo}`;
+    if (!mf.reportData || mf.reportKey !== wantRepKey) {
+      const q = new URLSearchParams({ type: mf.reportType, period: mf.reportPeriod });
+      if (mf.reportPeriod === "custom" && mf.reportFrom && mf.reportTo) { q.set("from", mf.reportFrom); q.set("to", mf.reportTo); }
+      mf.reportData = await api(`/api/my-finance/reports?${q.toString()}`);
+      mf.reportKey = wantRepKey;
+    }
+    const rep = mf.reportData;
 
     $("#mfBody").innerHTML = `
       <div class="card mf-toolbar">
@@ -989,8 +1054,7 @@
   /* =========================================================================
      10. FINANCE SETTINGS, OWNER TRANSFERS & AUDIT LOGS
      ========================================================================= */
-  async function renderSettings() {
-    mf.auditLogs = await api("/api/my-finance/audit-logs");
+  function renderSettings() {
     const cats = mf.meta?.categories || [];
 
     $("#mfBody").innerHTML = `
@@ -1065,8 +1129,8 @@
           })
         });
         toast("Category added!", "success");
-        await ensureMeta(true);
-        await renderSettings();
+        await loadBundle(true);
+        renderSettings();
       } catch (err) { toast(err.message, "error"); }
     });
   }
@@ -1630,7 +1694,7 @@
       }
 
       closeMfModal();
-      mf.meta = null;
+      await loadBundle(true);
       await render(mf.tab);
     } catch (err) {
       toast(err.message, "error");
@@ -1686,7 +1750,7 @@
         try {
           await api(`/api/my-finance/transactions/${encodeURIComponent(id)}/reverse`, { method: "POST", body: JSON.stringify({ reason: "Reversed from ledger" }) });
           toast("Transaction reversed cleanly & audit entry saved.", "success");
-          mf.meta = null;
+          await loadBundle(true);
           await render(mf.tab);
         } catch (err) { toast(err.message, "error"); }
       };
@@ -1710,7 +1774,7 @@
 
     const delBudgetBtn = e.target.closest("[data-mf-del-budget]");
     if (delBudgetBtn) {
-      try { await api(`/api/my-finance/budgets/${delBudgetBtn.dataset.mfDelBudget}`, { method: "DELETE" }); toast("Budget removed.", "success"); render("savings"); }
+      try { await api(`/api/my-finance/budgets/${delBudgetBtn.dataset.mfDelBudget}`, { method: "DELETE" }); toast("Budget removed.", "success"); await loadBundle(true); render("savings"); }
       catch (err) { toast(err.message, "error"); }
       return;
     }
@@ -1720,7 +1784,7 @@
 
     const delGoalBtn = e.target.closest("[data-mf-del-goal]");
     if (delGoalBtn) {
-      try { await api(`/api/my-finance/goals/${delGoalBtn.dataset.mfDelGoal}`, { method: "DELETE" }); toast("Goal removed.", "success"); render("savings"); }
+      try { await api(`/api/my-finance/goals/${delGoalBtn.dataset.mfDelGoal}`, { method: "DELETE" }); toast("Goal removed.", "success"); await loadBundle(true); render("savings"); }
       catch (err) { toast(err.message, "error"); }
       return;
     }
@@ -1751,7 +1815,7 @@
     else if (action === "run-report") { mf.reportFrom = $("#mfReportFrom")?.value || ""; mf.reportTo = $("#mfReportTo")?.value || ""; render("reports"); }
     else if (action === "export-csv") exportCurrentReportCsv();
     else if (action === "export-pdf") exportCurrentReportPdf();
-    else if (action === "retry-tab") { render(mf.tab); }
+    else if (action === "retry-tab") { mf.bundleLoaded = false; render(mf.tab); }
     else if (action === "reset-tx-filters") {
       mf.txFilters = { search: "", scope: "all", txType: "all", accountId: "all", status: "all", from: "", to: "" };
       render("transactions");
@@ -1776,7 +1840,12 @@
     if (e.target.id === "mfTxSearch") {
       mf.txFilters.search = e.target.value;
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => render("transactions"), 250);
+      searchTimer = setTimeout(() => {
+        const card = $("#mfTxTableCard");
+        if (!card) return render("transactions");
+        const rows = getFilteredTransactions();
+        card.innerHTML = `<div class="card-head"><h3>Complete Financial Ledger (${rows.length})</h3><button type="button" class="btn btn-primary btn-sm" data-mf-action="quick-add">+ Add Entry</button></div>${renderTxTableHtml(rows)}`;
+      }, 150);
     }
   }
 

@@ -46,17 +46,76 @@ function mountFinanceRoutes(app, deps) {
     return rows[0];
   }
 
-  /* ----------------------------- Meta & Dashboard --------------------------- */
-  app.get("/api/my-finance/meta", async (req, res) => {
-    try {
-      const result = await withFinanceTx(pool, req.user, async (db, uid) => {
-        await seedUserFinanceCategories(db, uid);
-        const [cats, accts, contacts] = await Promise.all([
-          db.query(`SELECT * FROM finance_categories WHERE user_id = $1 OR user_id IS NULL ORDER BY scope, kind, name`, [uid]),
-          db.query(`SELECT * FROM finance_accounts WHERE user_id = $1 ORDER BY is_default DESC, created_at ASC`, [uid]),
-          db.query(`SELECT * FROM finance_contacts WHERE user_id = $1 ORDER BY lower(name)`, [uid])
-        ]);
-        return {
+  const FINANCE_CACHE_TTL_MS = 60000;
+  const userBundleCache = new Map();
+  const userBundleInflight = new Map();
+  function invalidateFinanceCache(userId) {
+    if (userId) userBundleCache.delete(String(userId));
+  }
+
+  app.use("/api/my-finance", (req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
+      const uid = req.user?.id;
+      const origJson = res.json.bind(res);
+      res.json = (body) => {
+        if (uid && res.statusCode < 400) invalidateFinanceCache(uid);
+        return origJson(body);
+      };
+    }
+    next();
+  });
+
+  async function loadUserFinanceSnapshot(req) {
+    const uidKey = String(req.user?.id || "");
+    const hit = userBundleCache.get(uidKey);
+    if (hit && Date.now() - hit.at < FINANCE_CACHE_TTL_MS) return hit.data;
+    if (userBundleInflight.has(uidKey)) return userBundleInflight.get(uidKey);
+
+    const p = withFinanceTx(pool, req.user, async (db, uid) => {
+      await seedUserFinanceCategories(db, uid);
+      const [cats, accts, contacts, txs, sals, salDeds, loans, loanPays, budgets, goals, auditLogs] = await Promise.all([
+        db.query(`SELECT * FROM finance_categories WHERE user_id = $1 OR user_id IS NULL ORDER BY scope, kind, name`, [uid]),
+        db.query(`SELECT * FROM finance_accounts WHERE user_id = $1 ORDER BY is_default DESC, created_at ASC`, [uid]),
+        db.query(`SELECT * FROM finance_contacts WHERE user_id = $1 ORDER BY lower(name)`, [uid]),
+        db.query(
+          `SELECT t.*, fa.nickname AS account_name, ta.nickname AS to_account_name,
+            (SELECT att.file_url FROM finance_attachments att WHERE att.entity_id = t.id AND att.entity_type = 'transaction' ORDER BY att.created_at DESC LIMIT 1) AS attachment_url
+           FROM finance_transactions t
+           LEFT JOIN finance_accounts fa ON fa.id = t.account_id
+           LEFT JOIN finance_accounts ta ON ta.id = t.to_account_id
+           WHERE t.user_id = $1
+           ORDER BY t.tx_date DESC, t.created_at DESC`,
+          [uid]
+        ),
+        db.query(
+          `SELECT s.*, a.nickname AS account_name
+           FROM finance_salary_records s
+           LEFT JOIN finance_accounts a ON a.id = s.account_id
+           WHERE s.user_id = $1
+           ORDER BY s.salary_month DESC, s.created_at DESC`,
+          [uid]
+        ),
+        db.query(`SELECT * FROM finance_salary_deductions WHERE user_id = $1`, [uid]),
+        db.query(`SELECT l.*, a.nickname AS account_name FROM finance_loans l LEFT JOIN finance_accounts a ON a.id = l.account_id WHERE l.user_id = $1 ORDER BY l.loan_date DESC, l.created_at DESC`, [uid]),
+        db.query(`SELECT lp.*, a.nickname AS account_name FROM finance_loan_payments lp LEFT JOIN finance_accounts a ON a.id = lp.account_id WHERE lp.user_id = $1 ORDER BY lp.payment_date DESC`, [uid]),
+        db.query(`SELECT * FROM finance_budgets WHERE user_id = $1 ORDER BY month_key DESC, scope, category`, [uid]),
+        db.query(`SELECT g.*, a.nickname AS account_name FROM finance_savings_goals g LEFT JOIN finance_accounts a ON a.id = g.linked_account_id WHERE g.user_id = $1 ORDER BY g.created_at DESC`, [uid]),
+        db.query(`SELECT * FROM finance_audit_logs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100`, [uid])
+      ]);
+
+      const today = istToday();
+      const enrichedSalaries = sals.rows.map((s) => ({
+        ...s,
+        deductions: salDeds.rows.filter((d) => d.salary_record_id === s.id)
+      }));
+      const enrichedLoans = loans.rows.map((l) => {
+        const pList = loanPays.rows.filter((lp) => lp.loan_id === l.id);
+        const st = computeLoanState(l.principal_amount, pList, l.due_date ? String(l.due_date).slice(0, 10) : null, today);
+        return { ...l, settled_amount: st.settled, remaining_amount: st.remaining, status: st.status, payments: pList };
+      });
+
+      const snap = {
+        meta: {
           scopes: FINANCE_SCOPES,
           accountTypes: ACCOUNT_TYPES,
           accountStatuses: ACCOUNT_STATUSES,
@@ -66,9 +125,84 @@ function mountFinanceRoutes(app, deps) {
           accounts: accts.rows,
           contacts: contacts.rows,
           canAgencySync: canMoney(req.user)
-        };
+        },
+        accounts: accts.rows,
+        categories: cats.rows,
+        contacts: contacts.rows,
+        transactions: txs.rows,
+        salaries: enrichedSalaries,
+        loans: enrichedLoans,
+        budgets: budgets.rows,
+        goals: goals.rows,
+        auditLogs: auditLogs.rows
+      };
+      userBundleCache.set(uidKey, { at: Date.now(), data: snap });
+      return snap;
+    }).finally(() => {
+      userBundleInflight.delete(uidKey);
+    });
+
+    userBundleInflight.set(uidKey, p);
+    return p;
+  }
+
+  function computeBudgetsProgress(snap, monthKey) {
+    const expenses = snap.transactions.filter((t) => t.status === "completed" && t.tx_type === "expense");
+    return snap.budgets.map((b) => {
+      const m = b.month_key === "recurring" ? monthKey : b.month_key;
+      const spent = roundMoney(
+        expenses
+          .filter((e) => e.scope === b.scope && String(e.tx_date).slice(0, 7) === m && String(e.category).toLowerCase() === String(b.category).toLowerCase())
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0)
+      );
+      const limit = Number(b.budget_amount) || 0;
+      return { ...b, activeMonth: m, spent, remaining: roundMoney(limit - spent), pct: limit ? Math.round((spent / limit) * 100) : 0 };
+    });
+  }
+
+  /* ----------------------------- Bundle, Meta & Dashboard ------------------- */
+  app.get("/api/my-finance/bundle", async (req, res) => {
+    try {
+      const snap = await loadUserFinanceSnapshot(req);
+      const range = resolvePeriodRange(cleanStr(req.query.period, "month"), cleanStr(req.query.from), cleanStr(req.query.to));
+      const scopeFilter = FINANCE_SCOPES.includes(req.query.scope) ? req.query.scope : "all";
+      const monthKey = validMonthStr(req.query.budgetMonth) || istToday().slice(0, 7);
+      const reportType = cleanStr(req.query.reportType, "yearly_summary");
+      const repRange = resolvePeriodRange(cleanStr(req.query.reportPeriod, "year"), cleanStr(req.query.reportFrom), cleanStr(req.query.reportTo));
+
+      const scopedTxs = scopeFilter === "all" ? snap.transactions : snap.transactions.filter((t) => t.scope === scopeFilter);
+      const dashboard = computeDashboardMetrics({
+        accounts: snap.accounts,
+        transactions: scopedTxs,
+        salaries: snap.salaries,
+        loans: snap.loans,
+        goals: snap.goals,
+        budgets: snap.budgets,
+        range
       });
-      res.json(result);
+      const report = buildFinanceReport(reportType, snap, repRange);
+
+      res.json({
+        meta: snap.meta,
+        accounts: snap.accounts,
+        transactions: snap.transactions.slice(0, 500),
+        salaries: snap.salaries,
+        loans: snap.loans,
+        budgets: computeBudgetsProgress(snap, monthKey),
+        goals: snap.goals,
+        auditLogs: snap.auditLogs,
+        dashboard,
+        reportData: { ...report, reportType, range: repRange }
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/my-finance/meta", async (req, res) => {
+    try {
+      const snap = await loadUserFinanceSnapshot(req);
+      res.json(snap.meta);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -76,66 +210,21 @@ function mountFinanceRoutes(app, deps) {
 
   app.get("/api/my-finance/dashboard", async (req, res) => {
     try {
+      const snap = await loadUserFinanceSnapshot(req);
       const range = resolvePeriodRange(cleanStr(req.query.period, "month"), cleanStr(req.query.from), cleanStr(req.query.to));
       const scopeFilter = FINANCE_SCOPES.includes(req.query.scope) ? req.query.scope : "all";
-      const includeMeta = req.query.includeMeta === "1";
-      const data = await withFinanceTx(pool, req.user, async (db, uid) => {
-        if (includeMeta) await seedUserFinanceCategories(db, uid);
-        const queries = [
-          db.query(`SELECT * FROM finance_accounts WHERE user_id = $1 ORDER BY is_default DESC, created_at ASC`, [uid]),
-          db.query(
-            `SELECT t.*, fa.nickname AS account_name, ta.nickname AS to_account_name,
-              (SELECT att.file_url FROM finance_attachments att WHERE att.entity_id = t.id AND att.entity_type = 'transaction' ORDER BY att.created_at DESC LIMIT 1) AS attachment_url
-             FROM finance_transactions t
-             LEFT JOIN finance_accounts fa ON fa.id = t.account_id
-             LEFT JOIN finance_accounts ta ON ta.id = t.to_account_id
-             WHERE t.user_id = $1 ${scopeFilter !== "all" ? "AND t.scope = $2" : ""}
-             ORDER BY t.tx_date DESC, t.created_at DESC`,
-            scopeFilter !== "all" ? [uid, scopeFilter] : [uid]
-          ),
-          db.query(`SELECT * FROM finance_salary_records WHERE user_id = $1 ORDER BY salary_month DESC`, [uid]),
-          db.query(`SELECT * FROM finance_loans WHERE user_id = $1 ORDER BY loan_date DESC`, [uid]),
-          db.query(`SELECT * FROM finance_savings_goals WHERE user_id = $1 ORDER BY created_at DESC`, [uid]),
-          db.query(`SELECT * FROM finance_budgets WHERE user_id = $1`, [uid])
-        ];
-        if (includeMeta) {
-          queries.push(
-            db.query(`SELECT * FROM finance_categories WHERE user_id = $1 OR user_id IS NULL ORDER BY scope, kind, name`, [uid]),
-            db.query(`SELECT * FROM finance_contacts WHERE user_id = $1 ORDER BY lower(name)`, [uid])
-          );
-        }
-        const results = await Promise.all(queries);
-        const [accts, txs, salaries, loans, goals, budgets, cats, contacts] = results;
-        const today = istToday();
-        const normalizedLoans = loans.rows.map((l) => {
-          const st = computeLoanState(l.principal_amount, [{ amount: l.settled_amount }], l.due_date ? String(l.due_date).slice(0, 10) : null, today);
-          return { ...l, status: st.status, remaining_amount: st.remaining };
-        });
-        const out = computeDashboardMetrics({
-          accounts: accts.rows,
-          transactions: txs.rows,
-          salaries: salaries.rows,
-          loans: normalizedLoans,
-          goals: goals.rows,
-          budgets: budgets.rows,
-          range
-        });
-        if (includeMeta) {
-          out.meta = {
-            scopes: FINANCE_SCOPES,
-            accountTypes: ACCOUNT_TYPES,
-            accountStatuses: ACCOUNT_STATUSES,
-            incomeSources: INCOME_SOURCES,
-            paymentMethods: PAYMENT_METHODS,
-            categories: cats.rows,
-            accounts: accts.rows,
-            contacts: contacts.rows,
-            canAgencySync: canMoney(req.user)
-          };
-        }
-        return out;
+      const scopedTxs = scopeFilter === "all" ? snap.transactions : snap.transactions.filter((t) => t.scope === scopeFilter);
+      const out = computeDashboardMetrics({
+        accounts: snap.accounts,
+        transactions: scopedTxs,
+        salaries: snap.salaries,
+        loans: snap.loans,
+        goals: snap.goals,
+        budgets: snap.budgets,
+        range
       });
-      res.json(data);
+      if (req.query.includeMeta === "1") out.meta = snap.meta;
+      res.json(out);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -144,10 +233,8 @@ function mountFinanceRoutes(app, deps) {
   /* ----------------------------- Accounts & Reconciliation ------------------ */
   app.get("/api/my-finance/accounts", async (req, res) => {
     try {
-      const rows = await withFinanceTx(pool, req.user, async (db, uid) => {
-        return (await db.query(`SELECT * FROM finance_accounts WHERE user_id = $1 ORDER BY is_default DESC, created_at ASC`, [uid])).rows;
-      });
-      res.json(rows);
+      const snap = await loadUserFinanceSnapshot(req);
+      res.json(snap.accounts);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -224,22 +311,11 @@ function mountFinanceRoutes(app, deps) {
   app.get("/api/my-finance/accounts/:id/transactions", async (req, res) => {
     try {
       if (!isUuid(req.params.id)) return res.status(400).json({ error: "Invalid account ID." });
-      const out = await withFinanceTx(pool, req.user, async (db, uid) => {
-        const acc = (await db.query(`SELECT * FROM finance_accounts WHERE id = $1 AND user_id = $2`, [req.params.id, uid])).rows[0];
-        if (!acc) return null;
-        const txs = (await db.query(
-          `SELECT t.*, fa.nickname AS account_name, ta.nickname AS to_account_name
-           FROM finance_transactions t
-           LEFT JOIN finance_accounts fa ON fa.id = t.account_id
-           LEFT JOIN finance_accounts ta ON ta.id = t.to_account_id
-           WHERE t.user_id = $1 AND (t.account_id = $2 OR t.to_account_id = $2)
-           ORDER BY t.tx_date DESC, t.created_at DESC`,
-          [uid, acc.id]
-        )).rows;
-        return { account: acc, transactions: txs };
-      });
-      if (!out) return res.status(404).json({ error: "Account malyu nahi." });
-      res.json(out);
+      const snap = await loadUserFinanceSnapshot(req);
+      const acc = snap.accounts.find((a) => a.id === req.params.id);
+      if (!acc) return res.status(404).json({ error: "Account malyu nahi." });
+      const txs = snap.transactions.filter((t) => t.account_id === acc.id || t.to_account_id === acc.id);
+      res.json({ account: acc, transactions: txs });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -294,11 +370,8 @@ function mountFinanceRoutes(app, deps) {
   /* ----------------------------- Categories --------------------------------- */
   app.get("/api/my-finance/categories", async (req, res) => {
     try {
-      const rows = await withFinanceTx(pool, req.user, async (db, uid) => {
-        await seedUserFinanceCategories(db, uid);
-        return (await db.query(`SELECT * FROM finance_categories WHERE user_id = $1 OR user_id IS NULL ORDER BY scope, kind, name`, [uid])).rows;
-      });
-      res.json(rows);
+      const snap = await loadUserFinanceSnapshot(req);
+      res.json(snap.categories);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -328,39 +401,37 @@ function mountFinanceRoutes(app, deps) {
   /* ----------------------------- Transactions & Transfers ------------------- */
   app.get("/api/my-finance/transactions", async (req, res) => {
     try {
-      const rows = await withFinanceTx(pool, req.user, async (db, uid) => {
-        const cond = [`t.user_id = $1`];
-        const vals = [uid];
-        const pushCond = (sql, v) => { vals.push(v); cond.push(sql.replace("$?", `$${vals.length}`)); };
-        if (req.query.txType && req.query.txType !== "all") pushCond(`t.tx_type = $?`, cleanStr(req.query.txType));
-        if (req.query.scope && req.query.scope !== "all") pushCond(`t.scope = $?`, cleanStr(req.query.scope));
-        if (req.query.status && req.query.status !== "all") pushCond(`t.status = $?`, cleanStr(req.query.status));
-        if (req.query.category && req.query.category !== "all") pushCond(`lower(t.category) = lower($?)`, cleanStr(req.query.category));
-        if (isUuid(req.query.accountId)) {
-          vals.push(req.query.accountId);
-          cond.push(`(t.account_id = $${vals.length} OR t.to_account_id = $${vals.length})`);
-        }
-        if (validDateStr(req.query.from)) pushCond(`t.tx_date >= $?`, validDateStr(req.query.from));
-        if (validDateStr(req.query.to)) pushCond(`t.tx_date <= $?`, validDateStr(req.query.to));
-        if (cleanStr(req.query.search)) {
-          const q = `%${cleanStr(req.query.search)}%`;
-          vals.push(q);
-          const p = `$${vals.length}`;
-          cond.push(`(t.title ILIKE ${p} OR t.category ILIKE ${p} OR t.counterparty ILIKE ${p} OR t.source ILIKE ${p} OR t.notes ILIKE ${p})`);
-        }
-        return (await db.query(
-          `SELECT t.*, fa.nickname AS account_name, ta.nickname AS to_account_name,
-             (SELECT att.file_url FROM finance_attachments att WHERE att.entity_id = t.id AND att.entity_type = 'transaction' ORDER BY att.created_at DESC LIMIT 1) AS attachment_url
-           FROM finance_transactions t
-           LEFT JOIN finance_accounts fa ON fa.id = t.account_id
-           LEFT JOIN finance_accounts ta ON ta.id = t.to_account_id
-           WHERE ${cond.join(" AND ")}
-           ORDER BY t.tx_date DESC, t.created_at DESC
-           LIMIT 500`,
-          vals
-        )).rows;
-      });
-      res.json(rows);
+      const snap = await loadUserFinanceSnapshot(req);
+      let rows = snap.transactions;
+      if (req.query.txType && req.query.txType !== "all") {
+        const tp = cleanStr(req.query.txType);
+        rows = rows.filter((t) => t.tx_type === tp);
+      }
+      if (req.query.scope && req.query.scope !== "all") {
+        const sc = cleanStr(req.query.scope);
+        rows = rows.filter((t) => t.scope === sc);
+      }
+      if (req.query.status && req.query.status !== "all") {
+        const st = cleanStr(req.query.status);
+        rows = rows.filter((t) => t.status === st);
+      }
+      if (req.query.category && req.query.category !== "all") {
+        const cat = cleanStr(req.query.category).toLowerCase();
+        rows = rows.filter((t) => String(t.category || "").toLowerCase() === cat);
+      }
+      if (isUuid(req.query.accountId)) {
+        const aid = req.query.accountId;
+        rows = rows.filter((t) => t.account_id === aid || t.to_account_id === aid);
+      }
+      const fromD = validDateStr(req.query.from);
+      if (fromD) rows = rows.filter((t) => String(t.tx_date).slice(0, 10) >= fromD);
+      const toD = validDateStr(req.query.to);
+      if (toD) rows = rows.filter((t) => String(t.tx_date).slice(0, 10) <= toD);
+      const q = cleanStr(req.query.search).toLowerCase();
+      if (q) {
+        rows = rows.filter((t) => `${t.title || ""} ${t.category || ""} ${t.counterparty || ""} ${t.source || ""} ${t.notes || ""}`.toLowerCase().includes(q));
+      }
+      res.json(rows.slice(0, 500));
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -585,19 +656,8 @@ function mountFinanceRoutes(app, deps) {
   /* ----------------------------- Salary Management -------------------------- */
   app.get("/api/my-finance/salaries", async (req, res) => {
     try {
-      const rows = await withFinanceTx(pool, req.user, async (db, uid) => {
-        const sals = (await db.query(
-          `SELECT s.*, a.nickname AS account_name
-           FROM finance_salary_records s
-           LEFT JOIN finance_accounts a ON a.id = s.account_id
-           WHERE s.user_id = $1
-           ORDER BY s.salary_month DESC, s.created_at DESC`,
-          [uid]
-        )).rows;
-        const deds = (await db.query(`SELECT * FROM finance_salary_deductions WHERE user_id = $1`, [uid])).rows;
-        return sals.map((s) => ({ ...s, deductions: deds.filter((d) => d.salary_record_id === s.id) }));
-      });
-      res.json(rows);
+      const snap = await loadUserFinanceSnapshot(req);
+      res.json(snap.salaries);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -936,17 +996,8 @@ function mountFinanceRoutes(app, deps) {
   /* ----------------------------- Lending & Borrowing ------------------------ */
   app.get("/api/my-finance/loans", async (req, res) => {
     try {
-      const rows = await withFinanceTx(pool, req.user, async (db, uid) => {
-        const loans = (await db.query(`SELECT l.*, a.nickname AS account_name FROM finance_loans l LEFT JOIN finance_accounts a ON a.id = l.account_id WHERE l.user_id = $1 ORDER BY l.loan_date DESC, l.created_at DESC`, [uid])).rows;
-        const pays = (await db.query(`SELECT lp.*, a.nickname AS account_name FROM finance_loan_payments lp LEFT JOIN finance_accounts a ON a.id = lp.account_id WHERE lp.user_id = $1 ORDER BY lp.payment_date DESC`, [uid])).rows;
-        const today = istToday();
-        return loans.map((l) => {
-          const pList = pays.filter((p) => p.loan_id === l.id);
-          const st = computeLoanState(l.principal_amount, pList, l.due_date ? String(l.due_date).slice(0, 10) : null, today);
-          return { ...l, settled_amount: st.settled, remaining_amount: st.remaining, status: st.status, payments: pList };
-        });
-      });
-      res.json(rows);
+      const snap = await loadUserFinanceSnapshot(req);
+      res.json(snap.loans);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -1077,10 +1128,8 @@ function mountFinanceRoutes(app, deps) {
   /* ----------------------------- Contacts ----------------------------------- */
   app.get("/api/my-finance/contacts", async (req, res) => {
     try {
-      const rows = await withFinanceTx(pool, req.user, async (db, uid) => {
-        return (await db.query(`SELECT * FROM finance_contacts WHERE user_id = $1 ORDER BY lower(name)`, [uid])).rows;
-      });
-      res.json(rows);
+      const snap = await loadUserFinanceSnapshot(req);
+      res.json(snap.contacts);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -1115,17 +1164,8 @@ function mountFinanceRoutes(app, deps) {
   app.get("/api/my-finance/budgets", async (req, res) => {
     try {
       const monthKey = validMonthStr(req.query.month) || istToday().slice(0, 7);
-      const rows = await withFinanceTx(pool, req.user, async (db, uid) => {
-        const budgets = (await db.query(`SELECT * FROM finance_budgets WHERE user_id = $1 ORDER BY month_key DESC, scope, category`, [uid])).rows;
-        const expenses = (await db.query(`SELECT scope, category, amount, tx_date FROM finance_transactions WHERE user_id = $1 AND status='completed' AND tx_type='expense'`, [uid])).rows;
-        return budgets.map((b) => {
-          const m = b.month_key === "recurring" ? monthKey : b.month_key;
-          const spent = roundMoney(expenses.filter((e) => e.scope === b.scope && String(e.tx_date).slice(0, 7) === m && String(e.category).toLowerCase() === String(b.category).toLowerCase()).reduce((s, e) => s + (Number(e.amount) || 0), 0));
-          const limit = Number(b.budget_amount) || 0;
-          return { ...b, activeMonth: m, spent, remaining: roundMoney(limit - spent), pct: limit ? Math.round((spent / limit) * 100) : 0 };
-        });
-      });
-      res.json(rows);
+      const snap = await loadUserFinanceSnapshot(req);
+      res.json(computeBudgetsProgress(snap, monthKey));
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -1169,10 +1209,8 @@ function mountFinanceRoutes(app, deps) {
 
   app.get("/api/my-finance/goals", async (req, res) => {
     try {
-      const rows = await withFinanceTx(pool, req.user, async (db, uid) => {
-        return (await db.query(`SELECT g.*, a.nickname AS account_name FROM finance_savings_goals g LEFT JOIN finance_accounts a ON a.id = g.linked_account_id WHERE g.user_id = $1 ORDER BY g.created_at DESC`, [uid])).rows;
-      });
-      res.json(rows);
+      const snap = await loadUserFinanceSnapshot(req);
+      res.json(snap.goals);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -1243,16 +1281,8 @@ function mountFinanceRoutes(app, deps) {
     try {
       const reportType = cleanStr(req.query.type, "yearly_summary");
       const range = resolvePeriodRange(cleanStr(req.query.period, "year"), cleanStr(req.query.from), cleanStr(req.query.to));
-      const report = await withFinanceTx(pool, req.user, async (db, uid) => {
-        const [accts, txs, salaries, loans, goals] = await Promise.all([
-          db.query(`SELECT * FROM finance_accounts WHERE user_id = $1`, [uid]),
-          db.query(`SELECT * FROM finance_transactions WHERE user_id = $1 ORDER BY tx_date DESC`, [uid]),
-          db.query(`SELECT * FROM finance_salary_records WHERE user_id = $1 ORDER BY salary_month DESC`, [uid]),
-          db.query(`SELECT * FROM finance_loans WHERE user_id = $1 ORDER BY loan_date DESC`, [uid]),
-          db.query(`SELECT * FROM finance_savings_goals WHERE user_id = $1`, [uid])
-        ]);
-        return buildFinanceReport(reportType, { accounts: accts.rows, transactions: txs.rows, salaries: salaries.rows, loans: loans.rows, goals: goals.rows }, range);
-      });
+      const snap = await loadUserFinanceSnapshot(req);
+      const report = buildFinanceReport(reportType, snap, range);
       res.json({ ...report, reportType, range });
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -1261,10 +1291,8 @@ function mountFinanceRoutes(app, deps) {
 
   app.get("/api/my-finance/audit-logs", async (req, res) => {
     try {
-      const rows = await withFinanceTx(pool, req.user, async (db, uid) => {
-        return (await db.query(`SELECT * FROM finance_audit_logs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100`, [uid])).rows;
-      });
-      res.json(rows);
+      const snap = await loadUserFinanceSnapshot(req);
+      res.json(snap.auditLogs);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
