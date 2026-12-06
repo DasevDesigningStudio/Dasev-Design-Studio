@@ -78,9 +78,10 @@ function mountFinanceRoutes(app, deps) {
     try {
       const range = resolvePeriodRange(cleanStr(req.query.period, "month"), cleanStr(req.query.from), cleanStr(req.query.to));
       const scopeFilter = FINANCE_SCOPES.includes(req.query.scope) ? req.query.scope : "all";
+      const includeMeta = req.query.includeMeta === "1";
       const data = await withFinanceTx(pool, req.user, async (db, uid) => {
-        await seedUserFinanceCategories(db, uid);
-        const [accts, txs, salaries, loans, goals, budgets] = await Promise.all([
+        if (includeMeta) await seedUserFinanceCategories(db, uid);
+        const queries = [
           db.query(`SELECT * FROM finance_accounts WHERE user_id = $1 ORDER BY is_default DESC, created_at ASC`, [uid]),
           db.query(
             `SELECT t.*, fa.nickname AS account_name, ta.nickname AS to_account_name,
@@ -96,13 +97,21 @@ function mountFinanceRoutes(app, deps) {
           db.query(`SELECT * FROM finance_loans WHERE user_id = $1 ORDER BY loan_date DESC`, [uid]),
           db.query(`SELECT * FROM finance_savings_goals WHERE user_id = $1 ORDER BY created_at DESC`, [uid]),
           db.query(`SELECT * FROM finance_budgets WHERE user_id = $1`, [uid])
-        ]);
+        ];
+        if (includeMeta) {
+          queries.push(
+            db.query(`SELECT * FROM finance_categories WHERE user_id = $1 OR user_id IS NULL ORDER BY scope, kind, name`, [uid]),
+            db.query(`SELECT * FROM finance_contacts WHERE user_id = $1 ORDER BY lower(name)`, [uid])
+          );
+        }
+        const results = await Promise.all(queries);
+        const [accts, txs, salaries, loans, goals, budgets, cats, contacts] = results;
         const today = istToday();
         const normalizedLoans = loans.rows.map((l) => {
           const st = computeLoanState(l.principal_amount, [{ amount: l.settled_amount }], l.due_date ? String(l.due_date).slice(0, 10) : null, today);
           return { ...l, status: st.status, remaining_amount: st.remaining };
         });
-        return computeDashboardMetrics({
+        const out = computeDashboardMetrics({
           accounts: accts.rows,
           transactions: txs.rows,
           salaries: salaries.rows,
@@ -111,6 +120,20 @@ function mountFinanceRoutes(app, deps) {
           budgets: budgets.rows,
           range
         });
+        if (includeMeta) {
+          out.meta = {
+            scopes: FINANCE_SCOPES,
+            accountTypes: ACCOUNT_TYPES,
+            accountStatuses: ACCOUNT_STATUSES,
+            incomeSources: INCOME_SOURCES,
+            paymentMethods: PAYMENT_METHODS,
+            categories: cats.rows,
+            accounts: accts.rows,
+            contacts: contacts.rows,
+            canAgencySync: canMoney(req.user)
+          };
+        }
+        return out;
       });
       res.json(data);
     } catch (err) {

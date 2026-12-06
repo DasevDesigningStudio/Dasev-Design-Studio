@@ -162,20 +162,41 @@ async function withFinanceTx(pool, user, fn) {
   }
 }
 
-/** Seed default personal/agency/family categories for a user if missing. */
-async function seedUserFinanceCategories(db, userId) {
-  for (const [scope, kinds] of Object.entries(DEFAULT_CATEGORIES)) {
-    for (const [kind, names] of Object.entries(kinds)) {
-      for (const name of names) {
-        await db.query(
-          `INSERT INTO finance_categories (user_id, scope, kind, name, is_system)
-           VALUES ($1, $2, $3, $4, TRUE)
-           ON CONFLICT DO NOTHING`,
-          [userId, scope, kind, name]
-        );
+/** Seed default personal/agency/family categories for a user in 1 batch query, cached in RAM. */
+const seededFinanceUsers = new Set();
+const FLAT_DEFAULT_CATEGORIES = (() => {
+  const scopes = [], kinds = [], names = [];
+  for (const [scope, kindMap] of Object.entries(DEFAULT_CATEGORIES)) {
+    for (const [kind, list] of Object.entries(kindMap)) {
+      for (const name of list) {
+        scopes.push(scope);
+        kinds.push(kind);
+        names.push(name);
       }
     }
   }
+  return { scopes, kinds, names };
+})();
+
+async function seedUserFinanceCategories(db, userId) {
+  const uid = Number(userId);
+  if (!uid || seededFinanceUsers.has(uid)) return;
+  const check = await db.query(
+    `SELECT 1 FROM finance_categories WHERE user_id = $1 AND is_system = TRUE LIMIT 1`,
+    [uid]
+  );
+  if (check.rowCount > 0) {
+    seededFinanceUsers.add(uid);
+    return;
+  }
+  await db.query(
+    `INSERT INTO finance_categories (user_id, scope, kind, name, is_system)
+     SELECT $1, x.scope, x.kind, x.name, TRUE
+     FROM UNNEST($2::text[], $3::text[], $4::text[]) AS x(scope, kind, name)
+     ON CONFLICT DO NOTHING`,
+    [uid, FLAT_DEFAULT_CATEGORIES.scopes, FLAT_DEFAULT_CATEGORIES.kinds, FLAT_DEFAULT_CATEGORIES.names]
+  );
+  seededFinanceUsers.add(uid);
 }
 
 /** Write an immutable audit entry to finance_audit_logs. */
