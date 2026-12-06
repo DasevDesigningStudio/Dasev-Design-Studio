@@ -6,6 +6,7 @@
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
+const zlib = require("zlib");
 const multer = require("multer");
 const { Pool } = require("pg");
 const workEngine = require("./modules/work-engine");
@@ -17,6 +18,33 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 
 app.use(express.json({ limit: "25mb" }));
+
+// Zero-dependency gzip compression for JSON/text API & HTML responses (>= 1 KB)
+app.use((req, res, next) => {
+  const accept = String(req.headers["accept-encoding"] || "");
+  if (!accept.includes("gzip") || /^\/api\/files\//.test(req.path)) return next();
+  const origSend = res.send.bind(res);
+  res.send = function (body) {
+    try {
+      if (
+        res.statusCode >= 200 && res.statusCode < 300 &&
+        !res.getHeader("Content-Encoding") &&
+        (typeof body === "string" || Buffer.isBuffer(body))
+      ) {
+        const len = Buffer.byteLength(body);
+        if (len >= 1024) {
+          const gz = zlib.gzipSync(body);
+          res.setHeader("Content-Encoding", "gzip");
+          res.setHeader("Vary", "Accept-Encoding");
+          res.setHeader("Content-Length", gz.length);
+          return origSend(gz);
+        }
+      }
+    } catch (_) {}
+    return origSend(body);
+  };
+  next();
+});
 
 // Static files (index.html, style.css, script.js, etc.)
 /* ---------------------------------------------------------------------- */
@@ -122,6 +150,7 @@ const getOrElse = (readModule, writeModule) => (req) => (SAFE_METHODS.has(req.me
 // Je route aa list ma nathi e BAND (403).
 const ROUTE_RULES = [
   [/^\/me$/, () => AUTH],
+  [/^\/bootstrap$/, () => AUTH],
   [/^\/settings$/, getOr("settings")],
   [/^\/categories(\/|$)/, getOr("payments")],
   [/^\/platform-options$/, getOr("settings")],
@@ -592,9 +621,32 @@ table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}th,td{p
 <tr><th>Kyare (IST)</th><th>Kon</th><th>Shu</th><th>Vigat</th></tr>${tr || '<tr><td colspan="4">Haju kai nathi.</td></tr>'}</table></div></body></html>`);
 });
 
-// Only serve the real front-end files (NOT server.js, data.json, .env, etc.)
+// Only serve the real front-end files (NOT server.js, data.json, .env, etc.) with mtime-checked gzip cache.
+const STATIC_MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8" };
+const staticFileCache = new Map();
 ["style.css", "script.js", "my-finance.js", "index.html"].forEach((f) => {
-  app.get("/" + f, (req, res) => res.sendFile(path.join(__dirname, f)));
+  app.get("/" + f, (req, res) => {
+    try {
+      const full = path.join(__dirname, f);
+      const st = fs.statSync(full);
+      let entry = staticFileCache.get(f);
+      if (!entry || entry.mtimeMs !== st.mtimeMs) {
+        const raw = fs.readFileSync(full);
+        entry = { mtimeMs: st.mtimeMs, raw, gz: zlib.gzipSync(raw), mime: STATIC_MIME[path.extname(f)] || "application/octet-stream" };
+        staticFileCache.set(f, entry);
+      }
+      res.setHeader("Content-Type", entry.mime);
+      if (f !== "index.html" && req.query.v) res.setHeader("Cache-Control", "public, max-age=86400");
+      if (String(req.headers["accept-encoding"] || "").includes("gzip")) {
+        res.setHeader("Content-Encoding", "gzip");
+        res.setHeader("Vary", "Accept-Encoding");
+        return res.send(entry.gz);
+      }
+      return res.send(entry.raw);
+    } catch (_) {
+      return res.sendFile(path.join(__dirname, f));
+    }
+  });
 });
 
 
@@ -606,7 +658,11 @@ table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}th,td{p
 const LOCAL_DB = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL || "");
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: LOCAL_DB ? false : { rejectUnauthorized: false }
+  ssl: LOCAL_DB ? false : { rejectUnauthorized: false },
+  max: 15,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 10000,
+  keepAlive: true
 });
 
 const ROW_ID = "main";
@@ -870,12 +926,18 @@ const DEFAULT_DATA = {
 
 const dbq = () => (dbContext.getStore() || {}).client || pool;
 
-async function loadData() {
-  const { rows } = await dbq().query("SELECT data FROM app_data WHERE id = $1", [ROW_ID]);
-  const raw = rows[0] ? rows[0].data : {};
+const APP_DATA_CACHE_TTL_MS = 60000;
+let appDataCacheJson = null;
+let appDataCacheAt = 0;
+let appDataInflight = null;
 
-  // Normalize shape / fill in defaults defensively
-  const data = {
+function invalidateAppDataCache() {
+  appDataCacheJson = null;
+  appDataCacheAt = 0;
+}
+
+function normalizeAppData(raw) {
+  return {
     payments: Array.isArray(raw.payments) ? raw.payments : [],
     categories: Array.isArray(raw.categories) ? raw.categories : [...DEFAULT_DATA.categories],
     expenses: Array.isArray(raw.expenses) ? raw.expenses : [],
@@ -900,20 +962,47 @@ async function loadData() {
     festivalOrders: Array.isArray(raw.festivalOrders) ? raw.festivalOrders : [],
     waTemplates: Array.isArray(raw.waTemplates) ? raw.waTemplates : [],
     waLog: Array.isArray(raw.waLog) ? raw.waLog : [],
-    // Tasks live only in the relational tasks table after migration.
     tasks: []
   };
+}
+
+async function loadData() {
+  const inTx = Boolean(dbContext.getStore());
+  if (!inTx && appDataCacheJson && (Date.now() - appDataCacheAt < APP_DATA_CACHE_TTL_MS)) {
+    return normalizeAppData(JSON.parse(appDataCacheJson));
+  }
+
+  let raw;
+  if (inTx) {
+    const { rows } = await dbq().query("SELECT data FROM app_data WHERE id = $1", [ROW_ID]);
+    raw = rows[0] ? rows[0].data : {};
+  } else {
+    if (!appDataInflight) {
+      appDataInflight = pool.query("SELECT data FROM app_data WHERE id = $1", [ROW_ID])
+        .then(({ rows }) => {
+          const r = rows[0] ? rows[0].data : {};
+          appDataCacheJson = JSON.stringify(r);
+          appDataCacheAt = Date.now();
+          return appDataCacheJson;
+        })
+        .finally(() => { appDataInflight = null; });
+    }
+    const jsonStr = await appDataInflight;
+    raw = JSON.parse(jsonStr);
+  }
+
+  const data = normalizeAppData(raw);
 
   // One-time migration: make sure the "Nasto" expense category exists on
   // data that was created before it was added to the defaults.
   if (!data.expenseCategories.some((c) => c.toLowerCase() === "nasto")) {
     data.expenseCategories.push("Nasto");
-    if (dbContext.getStore()) await saveData(data);
+    if (inTx) await saveData(data);
   }
 
   // Permanent Client IDs: give every client that has none yet an ID.
   // Existing IDs are never changed or reused.
-  if (reconcileClients(data) && dbContext.getStore()) {
+  if (reconcileClients(data) && inTx) {
     await saveData(data);
   }
 
@@ -931,6 +1020,7 @@ async function saveData(data) {
   else delete persisted.tasks;
   await extractInlineFiles(persisted, db);
   await db.query("UPDATE app_data SET data = $1 WHERE id = $2", [persisted, ROW_ID]);
+  invalidateAppDataCache();
 }
 
 /* ---------------------------------------------------------------------- */
@@ -2568,7 +2658,7 @@ function buildActivity(req, res, before, relPath) {
 }
 
 app.use("/api", async (req, res, next) => {
-  if (SAFE_METHODS.has(req.method)) return next();
+  if (SAFE_METHODS.has(req.method) || /^\/my-finance(\/|$)/.test(req.path)) return next();
 
   const relPath = req.path; // handler pachi Express req.path ma /api pacho umere che, etle atyare j save
   let client;
@@ -2578,6 +2668,7 @@ app.use("/api", async (req, res, next) => {
     done = true;
     try { await client.query(commit ? "COMMIT" : "ROLLBACK"); } catch (e) { console.error("TX end failed:", e.message); }
     client.release();
+    invalidateAppDataCache();
   };
 
   let before = null;
@@ -4436,6 +4527,60 @@ app.put("/api/settings", async (req, res) => {
 app.get("/api/dashboard", async (req, res) => {
   const data = await loadData(); const keys=await allowedClientKeys(req.user);
   res.json(buildDashboard(data.payments.filter(p=>clientAllowed(p,keys)), req.query.month));
+});
+
+// Single-request app bootstrap: combines initial startup data with 1 cached DB pass + RBAC/client-scope filtering.
+app.get("/api/bootstrap", async (req, res) => {
+  try {
+    const u = req.user;
+    const [data, permissions, keys, clientAccessRows] = await Promise.all([
+      loadData(),
+      effectivePermissions(u),
+      allowedClientKeys(u),
+      pool.query("SELECT client_key FROM aos_user_client_access WHERE user_id=$1 ORDER BY client_key", [u.id])
+    ]);
+    const canMod = (m) => u.role === "owner" || Boolean(permissions?.[m]?.view);
+    const hasMoney = canMoney(u);
+    const mask = (v) => (hasMoney ? v : stripMoney("/bootstrap", v));
+
+    const paymentsAllowed = canMod("payments") ? data.payments.filter((p) => clientAllowed(p, keys)) : [];
+    const leadsAllowed = canMod("leads") ? data.leads.filter((l) => clientAllowed(l, keys)) : [];
+    const profilesAllowed = canMod("clients")
+      ? (keys === null ? data.clientProfiles : Object.fromEntries(Object.entries(data.clientProfiles || {}).filter(([k]) => keys.has(String(k)))))
+      : {};
+    let tasksAllowed = [];
+    if (canMod("tasks")) {
+      const { rows } = await pool.query(`
+        SELECT * FROM tasks
+        WHERE ($1::boolean OR assigned_to = $2 OR created_by = $2)
+          AND ($3::boolean OR client_key IS NULL OR client_key = ANY($4::text[]))
+        ORDER BY CASE status WHEN 'Open' THEN 1 WHEN 'In Progress' THEN 2 WHEN 'Review' THEN 3 ELSE 4 END,
+                 due_date NULLS LAST, created_at DESC
+      `, [isOwnerOrManager(u), u.id, keys === null, keys === null ? [] : [...keys]]);
+      tasksAllowed = rows.map(taskOut);
+    }
+
+    res.json({
+      me: {
+        id: u.id, name: u.name, email: u.email, role: u.role, roleId: u.role_id || null,
+        access: ACCESS[u.role] || {}, permissions,
+        clientScope: { mode: u.client_scope_mode || "all", clients: clientAccessRows.rows.map((x) => x.client_key) }
+      },
+      payments: mask(paymentsAllowed),
+      categories: data.categories,
+      settings: data.settings,
+      expenses: canMod("expenses") ? data.expenses : [],
+      expenseCategories: data.expenseCategories,
+      leads: leadsAllowed,
+      platformOptions: data.platformOptions,
+      clientProfiles: profilesAllowed,
+      dashboard: canMod("dashboard") ? mask(buildDashboard(data.payments.filter((p) => clientAllowed(p, keys)), req.query.month)) : null,
+      tasks: tasksAllowed
+    });
+  } catch (err) {
+    console.error("Bootstrap error:", err);
+    res.status(500).json({ error: err.message });
+  }
 });
 
 /* ---------------------------------------------------------------------- */

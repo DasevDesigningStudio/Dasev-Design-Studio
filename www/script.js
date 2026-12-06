@@ -8523,35 +8523,73 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   }
 
   async function loadInitialData() {
-    state.me = await Api.getMe();
-    // Load only what this role may read, so one 403 can't break the whole app.
-    const part = (ok, fn, empty) => (ok ? fn().catch(() => empty) : Promise.resolve(empty));
-    const [payments, categories, settings, expenses, expenseCategories, leads, platformOptions, clientProfiles] = await Promise.all([
-      part(can("payments"), Api.getPayments, []),
-      part(true, Api.getCategories, []),
-      part(true, Api.getSettings, {}),
-      part(can("expenses"), Api.getExpenses, []),
-      part(true, Api.getExpenseCategories, []),
-      part(can("leads"), Api.getLeads, []),
-      part(true, Api.getPlatformOptions, []),
-      part(can("clients"), Api.getClientProfiles, {})
-    ]);
-    state.payments = payments;
-    state.categories = categories;
-    state.settings = { ...state.settings, ...settings };
-    state.expenses = expenses;
-    state.expenseCategories = expenseCategories;
-    state.leads = leads;
-    state.platformOptions = platformOptions;
-    state.clientProfiles = clientProfiles;
+    let boot = null;
+    try {
+      boot = await api(`/api/bootstrap?month=${encodeURIComponent(state.dashboardMonth || currentMonthKey())}`);
+    } catch (_) {
+      boot = null;
+    }
 
-    applySettingsToUI();
-    applyRoleToUI();
-    renderGreeting();
-    populateCategorySelects();
+    if (boot && boot.me) {
+      state.me = boot.me;
+      state.payments = Array.isArray(boot.payments) ? boot.payments : [];
+      state.categories = Array.isArray(boot.categories) ? boot.categories : [];
+      state.settings = { ...state.settings, ...(boot.settings || {}) };
+      state.expenses = Array.isArray(boot.expenses) ? boot.expenses : [];
+      state.expenseCategories = Array.isArray(boot.expenseCategories) ? boot.expenseCategories : [];
+      state.leads = Array.isArray(boot.leads) ? boot.leads : [];
+      state.platformOptions = Array.isArray(boot.platformOptions) ? boot.platformOptions : [];
+      state.clientProfiles = boot.clientProfiles && typeof boot.clientProfiles === "object" ? boot.clientProfiles : {};
 
-    if (can("dashboard")) await loadDashboard();
-    if (can("tasks")) taskLoad().catch(() => {});
+      applySettingsToUI();
+      applyRoleToUI();
+      renderGreeting();
+      populateCategorySelects();
+
+      if (can("dashboard") && boot.dashboard) {
+        state.dashboard = boot.dashboard;
+        renderDashboard();
+        renderNotifications();
+      } else if (can("dashboard")) {
+        await loadDashboard();
+      }
+      if (can("tasks")) {
+        TASKS.list = Array.isArray(boot.tasks) ? boot.tasks : [];
+        TASKS.loaded = true;
+        updateTaskBadge();
+      }
+    } else {
+      state.me = await Api.getMe();
+      // Load only what this role may read, so one 403 can't break the whole app.
+      const part = (ok, fn, empty) => (ok ? fn().catch(() => empty) : Promise.resolve(empty));
+      const [payments, categories, settings, expenses, expenseCategories, leads, platformOptions, clientProfiles] = await Promise.all([
+        part(can("payments"), Api.getPayments, []),
+        part(true, Api.getCategories, []),
+        part(true, Api.getSettings, {}),
+        part(can("expenses"), Api.getExpenses, []),
+        part(true, Api.getExpenseCategories, []),
+        part(can("leads"), Api.getLeads, []),
+        part(true, Api.getPlatformOptions, []),
+        part(can("clients"), Api.getClientProfiles, {})
+      ]);
+      state.payments = payments;
+      state.categories = categories;
+      state.settings = { ...state.settings, ...settings };
+      state.expenses = expenses;
+      state.expenseCategories = expenseCategories;
+      state.leads = leads;
+      state.platformOptions = platformOptions;
+      state.clientProfiles = clientProfiles;
+
+      applySettingsToUI();
+      applyRoleToUI();
+      renderGreeting();
+      populateCategorySelects();
+
+      if (can("dashboard")) await loadDashboard();
+      if (can("tasks")) taskLoad().catch(() => {});
+    }
+
     let { view, arg } = parseHash();
     if (!document.getElementById("view-" + view) || !viewAllowed(view)) { view = firstAllowedView(); arg = ""; }
     setActiveView(view, arg);
