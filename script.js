@@ -417,6 +417,7 @@
     if (view === "whatsapp") renderWhatsAppView();
     if (view === "tasks") renderTasksView();
     if (view === "backup") renderBackupList();
+    if (view === "my-finance") window.AgencyMyFinance?.render(arg || "overview");
 
     closeSidebarMobile();
   }
@@ -427,7 +428,7 @@
         e.preventDefault();
         const view = nav.dataset.view;
         const href = nav.getAttribute("href") || "";
-        const arg = view === "work" && href.includes("/") ? href.split("/")[1] : "";
+        const arg = (view === "work" || view === "my-finance") && href.includes("/") ? href.split("/")[1] : "";
         window.location.hash = arg ? `${view}/${arg}` : view;
         setActiveView(view, arg);
       });
@@ -8460,7 +8461,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   /* ---- Roles: what this logged-in user may see ---- */
   const ROLE_LABEL = { owner: "Owner", manager: "Manager", sales: "Sales", finance: "Finance", editor: "Editor", designer: "Designer", shooter: "Shooter", sm: "Social media", viewer: "Viewer" };
   const TEAM_ROLES = ["manager", "sales", "finance", "editor", "designer", "shooter", "sm", "viewer"];
-  const VIEW_MODULE = { tasks: "tasks", dashboard: "dashboard", calendar: "calendar", clients: "clients", leads: "leads", payments: "payments", expenses: "expenses", reports: "reports", categories: "payments", export: "reports", backup: "backup", settings: "settings", packages: "clients", management: "clients", work: "work", "content-production": "work", whatsapp: "payments" };
+  const VIEW_MODULE = { tasks: "tasks", dashboard: "dashboard", calendar: "calendar", clients: "clients", leads: "leads", payments: "payments", expenses: "expenses", "my-finance": "my_finance", reports: "reports", categories: "payments", export: "reports", backup: "backup", settings: "settings", packages: "clients", management: "clients", work: "work", "content-production": "work", whatsapp: "payments" };
   const can = (m) => {
     if (!state.me) return false;
     if (state.me.roleId) return state.me.permissions?.[m]?.view === true || state.me.permissions?.[m]?.manage === true;
@@ -8478,7 +8479,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     return legacy === "full" || (a === "view" && legacy === "view");
   };
   const viewAllowed = (v) => !VIEW_MODULE[v] || can(VIEW_MODULE[v]);
-  const firstAllowedView = () => ["dashboard", "tasks", "calendar", "clients", "leads", "payments", "expenses", "reports", "content-production", "work", "packages", "management", "settings"].find(viewAllowed) || "no-access";
+  const firstAllowedView = () => ["dashboard", "tasks", "calendar", "clients", "leads", "payments", "expenses", "my-finance", "reports", "content-production", "work", "packages", "management", "settings"].find(viewAllowed) || "no-access";
 
   function applyRoleToUI() {
     const me = state.me;
@@ -8489,6 +8490,8 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     gate("#calAddBtn", "calendar", "create");
     gate("#addLeadBtn", "leads", "create");
     gate("#addExpenseBtn", "expenses", "create");
+    gate("#mfQuickAddBtn, #mfTransferQuickBtn", "my_finance", "create");
+    gate("#mfAgencySyncQuickBtn", "payments", "view");
     gate("#clientsAddBtn", "payments", "create");
     gate("#pkAddBtn, #addOneTimeJobBtn, #addPackageBtn", "payments", "create");
     gate("#workAddBtn, #cpAddBtn, #cpEmptyAdd, #mpAddBtn", "work", "create");
@@ -8744,7 +8747,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
 
     let roleRows = [];
     let editingRole = null;
-    const modules = ["dashboard", "tasks", "calendar", "clients", "leads", "payments", "expenses", "reports", "backup", "settings", "team", "activity", "work"];
+    const modules = ["dashboard", "tasks", "calendar", "clients", "leads", "payments", "expenses", "my_finance", "reports", "backup", "settings", "team", "activity", "work"];
     const actions = ["view", "create", "edit", "delete", "manage"];
     const MODULE_META = {
       dashboard: { label: "Dashboard", icon: "fa-solid fa-grip" },
@@ -8754,6 +8757,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       leads: { label: "Leads", icon: "fa-solid fa-user-plus" },
       payments: { label: "Payments", icon: "fa-solid fa-money-check-dollar" },
       expenses: { label: "Expenses", icon: "fa-solid fa-wallet" },
+      my_finance: { label: "My Finance", icon: "fa-solid fa-vault" },
       reports: { label: "Reports", icon: "fa-solid fa-chart-line" },
       backup: { label: "Backup", icon: "fa-solid fa-database" },
       settings: { label: "Settings", icon: "fa-solid fa-gear" },
@@ -9070,6 +9074,22 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       }
     };
   }
+
+  /* Expose safe internal helpers to modular My Finance script (same origin) */
+  window.AgencyOSMyFinanceBridge = {
+    api,
+    fmtMoney,
+    fmtDate,
+    fmtDateTime,
+    showToast,
+    escapeHtml,
+    initials,
+    can,
+    openConfirm,
+    getMe: () => state.me,
+    getSettings: () => state.settings,
+    refreshPayments: async () => { if (can("payments")) state.payments = await Api.getPayments(); }
+  };
 
   /* ------------------------------------------------------------------ */
   /* Boot                                                                */

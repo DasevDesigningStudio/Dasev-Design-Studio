@@ -10,6 +10,8 @@ const multer = require("multer");
 const { Pool } = require("pg");
 const workEngine = require("./modules/work-engine");
 const { mountWorkRoutes } = require("./modules/work-routes");
+const financeEngine = require("./modules/finance-engine");
+const { mountFinanceRoutes } = require("./modules/finance-routes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -89,10 +91,10 @@ const V = "view";
 const CREATIVE = { calendar: F, clients: V }; // Editor / Designer / Shooter / SM
 
 const ACCESS = {
-  owner:    { dashboard: F, calendar: F, clients: F, payments: F, leads: F, expenses: F, reports: F, backup: F, settings: F, team: F, activity: F, work: F, tasks: F },
+  owner:    { dashboard: F, calendar: F, clients: F, payments: F, leads: F, expenses: F, my_finance: F, reports: F, backup: F, settings: F, team: F, activity: F, work: F, tasks: F },
   manager:  { dashboard: F, calendar: F, clients: F, payments: F, leads: F, expenses: F, reports: F, activity: V, work: F, tasks: F },
   sales:    { calendar: F, clients: F, leads: F, work: V, tasks: V },
-  finance:  { dashboard: F, calendar: V, clients: V, payments: F, expenses: F, reports: F, tasks: V },
+  finance:  { dashboard: F, calendar: V, clients: V, payments: F, expenses: F, my_finance: F, reports: F, tasks: V },
   editor:   { ...CREATIVE, work: F },
   designer: { ...CREATIVE, work: F },
   shooter:  { ...CREATIVE, work: F },
@@ -127,6 +129,7 @@ const ROUTE_RULES = [
   [/^\/expense-categories$/, getOr("expenses")],
   [/^\/payments(\/|$)/, () => "payments"],
   [/^\/expenses(\/|$)/, () => "expenses"],
+  [/^\/my-finance(\/|$)/, () => "my_finance"],
   [/^\/dashboard$/, () => "dashboard"],
   [/^\/overview$/, () => "dashboard"],
   [/^\/calendar(-events)?(\/|$)/, () => "calendar"],
@@ -590,7 +593,7 @@ table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}th,td{p
 });
 
 // Only serve the real front-end files (NOT server.js, data.json, .env, etc.)
-["style.css", "script.js", "index.html"].forEach((f) => {
+["style.css", "script.js", "my-finance.js", "index.html"].forEach((f) => {
   app.get("/" + f, (req, res) => res.sendFile(path.join(__dirname, f)));
 });
 
@@ -746,6 +749,7 @@ async function initDb() {
   await migrateInlineFiles();
   await workEngine.initWorkSchema(pool);
   await workEngine.syncWorkFoundation(pool, loadData, saveData);
+  await financeEngine.initFinanceSchema(pool);
   await applyOwnerReset();
 }
 
@@ -2063,7 +2067,7 @@ app.use("/api", (req, res, next) => {
 
 function validateRolePermissions(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  const allowed = new Set([...new Set(Object.values(ACCESS).flatMap(x => Object.keys(x))), "tasks"]);
+  const allowed = new Set([...new Set(Object.values(ACCESS).flatMap(x => Object.keys(x))), "tasks", "my_finance"]);
   const clean = {};
   for (const [module, value] of Object.entries(input)) {
     if (!allowed.has(module) || !value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -2178,7 +2182,7 @@ async function assertClientScopeRequest(req, keys) {
 async function effectivePermissions(user) {
   if (user.role === "owner") {
     const all = {};
-    for (const m of [...new Set(Object.values(ACCESS).flatMap(x => Object.keys(x)).concat(["tasks"]))]) all[m] = { view:true, create:true, edit:true, delete:true, manage:true };
+    for (const m of [...new Set(Object.values(ACCESS).flatMap(x => Object.keys(x)).concat(["tasks", "my_finance"]))]) all[m] = { view:true, create:true, edit:true, delete:true, manage:true };
     return all;
   }
   if (user.role_id) {
@@ -2237,7 +2241,12 @@ app.use("/api", async (req, res, next) => {
         }
       }
     } else if (/^\/files\/f_[a-f0-9]{32}$/.test(req.path)) {
-      if (!(await userCan(req.user,"clients","view")) && !(await userCan(req.user,"work","view"))) return res.status(403).json({error:"File access denied."});
+      const fid = req.path.split("/").pop();
+      const finOwner = (await pool.query("SELECT 1 FROM finance_attachments WHERE app_file_id = $1 AND user_id = $2 LIMIT 1", [fid, req.user.id]).catch(() => ({ rowCount: 0 }))).rowCount > 0;
+      if (!finOwner && !(await userCan(req.user,"clients","view")) && !(await userCan(req.user,"work","view"))) {
+        return res.status(403).json({error:"File access denied."});
+      }
+      if (finOwner) return next();
     }
     const keys = await allowedClientKeys(req.user);
     req.clientScopeKeys = keys;
@@ -4605,6 +4614,14 @@ mountWorkRoutes(app, {
   normalizePaymentHistoryEntry,
   buildClients,
   nextId
+});
+
+mountFinanceRoutes(app, {
+  pool,
+  loadData,
+  saveInlineUploadToAppFiles: workEngine.saveInlineUploadToAppFiles,
+  canMoney,
+  logActivity
 });
 
 /* ---------------------------------------------------------------------- */

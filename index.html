@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
 <!-- Styles -->
-<link rel="stylesheet" href="style.css?v=34" />
+<link rel="stylesheet" href="style.css?v=35" />
 </head>
 <body>
 
@@ -64,6 +64,7 @@
     <div class="nav-sub open" id="navFinance">
       <a href="#payments" class="nav-item" data-view="payments"><i class="fa-solid fa-money-check-dollar"></i><span>Payments</span></a>
       <a href="#expenses" class="nav-item" data-view="expenses"><i class="fa-solid fa-wallet"></i><span>Expenses</span></a>
+      <a href="#my-finance/overview" class="nav-item" data-view="my-finance"><i class="fa-solid fa-vault"></i><span>My Finance</span></a>
     </div>
 
     <div class="nav-group-label">Reporting &amp; Data</div>
@@ -1082,6 +1083,38 @@
           <canvas id="expenseCategoryChart" height="220"></canvas>
         </div>
       </div>
+    </section>
+
+    <!-- ======================= MY FINANCE ======================= -->
+    <section class="view" id="view-my-finance">
+      <div class="view-header mf-view-header">
+        <div>
+          <h1>My Finance</h1>
+          <p class="view-subtitle">Personal · Family · Agency Bank Ledger, Salary, Lending &amp; Reports</p>
+        </div>
+        <div class="page-head-actions mf-head-actions">
+          <button type="button" class="btn btn-outline btn-sm" id="mfAgencySyncQuickBtn"><i class="fa-solid fa-arrows-rotate"></i> Sync Agency</button>
+          <button type="button" class="btn btn-outline btn-sm" id="mfTransferQuickBtn"><i class="fa-solid fa-right-left"></i> Transfer</button>
+          <button type="button" class="btn btn-primary mf-quick-add-btn" id="mfQuickAddBtn"><i class="fa-solid fa-plus"></i> Quick Add Transaction</button>
+        </div>
+      </div>
+
+      <div class="mf-subnav-wrap">
+        <div class="mf-subnav" id="mfSubNav" role="tablist" aria-label="My Finance sections">
+          <button type="button" class="mf-tab active" data-mf-tab="overview"><i class="fa-solid fa-gauge-high"></i> Overview</button>
+          <button type="button" class="mf-tab" data-mf-tab="accounts"><i class="fa-solid fa-building-columns"></i> Accounts</button>
+          <button type="button" class="mf-tab" data-mf-tab="transactions"><i class="fa-solid fa-list-ul"></i> Transactions</button>
+          <button type="button" class="mf-tab" data-mf-tab="income"><i class="fa-solid fa-arrow-trend-up"></i> Income</button>
+          <button type="button" class="mf-tab" data-mf-tab="expenses"><i class="fa-solid fa-receipt"></i> Expenses</button>
+          <button type="button" class="mf-tab" data-mf-tab="salary"><i class="fa-solid fa-sack-dollar"></i> Salary</button>
+          <button type="button" class="mf-tab" data-mf-tab="lending"><i class="fa-solid fa-handshake"></i> Lending &amp; Borrowing</button>
+          <button type="button" class="mf-tab" data-mf-tab="savings"><i class="fa-solid fa-piggy-bank"></i> Savings &amp; Budgets</button>
+          <button type="button" class="mf-tab" data-mf-tab="reports"><i class="fa-solid fa-chart-column"></i> Reports</button>
+          <button type="button" class="mf-tab" data-mf-tab="settings"><i class="fa-solid fa-sliders"></i> Settings</button>
+        </div>
+      </div>
+
+      <div id="mfBody"></div>
     </section>
 
     <!-- ======================= EXPORT ======================= -->
@@ -2723,6 +2756,40 @@
   </div>
 </div>
 
+<!-- My Finance Dynamic Action Modal -->
+<div class="modal-overlay" id="mfModalOverlay" hidden>
+  <div class="modal modal-lg mf-modal" role="dialog" aria-modal="true" aria-labelledby="mfModalTitle">
+    <div class="modal-head">
+      <div>
+        <h2 id="mfModalTitle">Quick Add Transaction</h2>
+        <p class="modal-subtitle" id="mfModalSubtitle"></p>
+      </div>
+      <button type="button" class="icon-btn" id="closeMfModal"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form class="modal-body" id="mfModalForm">
+      <div id="mfModalFields"></div>
+      <div class="modal-footer" id="mfModalFooter">
+        <button type="button" class="btn btn-ghost" id="cancelMfModal">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="saveMfModalBtn"><i class="fa-solid fa-check"></i> Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- My Finance Account Ledger / Detail Modal -->
+<div class="modal-overlay" id="mfDrawerOverlay" hidden>
+  <div class="modal modal-lg mf-modal" role="dialog" aria-modal="true" aria-labelledby="mfDrawerTitle">
+    <div class="modal-head">
+      <div>
+        <h2 id="mfDrawerTitle">Account Ledger</h2>
+        <p class="modal-subtitle" id="mfDrawerSubtitle"></p>
+      </div>
+      <button type="button" class="icon-btn" id="closeMfDrawer"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal-body" id="mfDrawerBody"></div>
+  </div>
+</div>
+
 <!-- Toast Container -->
 <div class="toast-container" id="toastContainer"></div>
 
@@ -2731,6 +2798,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js"></script>
-<script src="script.js?v=31"></script>
+<script src="script.js?v=32"></script>
+<script src="my-finance.js?v=1"></script>
 </body>
 </html>

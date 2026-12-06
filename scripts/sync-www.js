@@ -6,7 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
-const FILES = ["index.html", "script.js", "style.css"];
+const FILES = ["index.html", "script.js", "my-finance.js", "style.css"];
 const ROOT = path.join(__dirname, "..");
 const WWW = path.join(ROOT, "www");
 const checkOnly = process.argv.includes("--check");
