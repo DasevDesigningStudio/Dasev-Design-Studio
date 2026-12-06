@@ -273,6 +273,7 @@ function setSession(req, res, user) {
     `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}`
   );
 }
+const authUserCache = new Map();
 async function userFromRequest(req) {
   const token = getCookie(req, COOKIE_NAME);
   if (!token) return null;
@@ -282,13 +283,17 @@ async function userFromRequest(req) {
   if (!safeEqual(sig, sign(`${id}.${sv}.${exp}`)) || Number(exp) <= Date.now()) return null;
   const uid = Number(id);
   if (!Number.isInteger(uid)) return null;
+  const cacheKey = `${uid}:${sv}`;
+  const hit = authUserCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 5000) return hit.user;
   const { rows } = await pool.query(
     "SELECT id, email, name, role, role_id, client_scope_mode, active, must_change_password, session_version FROM users WHERE id = $1",
     [uid]
   );
   const u = rows[0];
-  if (!u || !u.active || u.session_version !== Number(sv)) return null;
+  if (!u || !u.active || u.session_version !== Number(sv)) { authUserCache.delete(cacheKey); return null; }
   u.permissions = await effectivePermissions(u);
+  authUserCache.set(cacheKey, { at: Date.now(), user: u });
   return u;
 }
 
@@ -636,7 +641,7 @@ const staticFileCache = new Map();
         staticFileCache.set(f, entry);
       }
       res.setHeader("Content-Type", entry.mime);
-      if (f !== "index.html" && req.query.v) res.setHeader("Cache-Control", "public, max-age=86400");
+      if (f !== "index.html" && req.query.v) res.setHeader("Cache-Control", "no-cache");
       if (String(req.headers["accept-encoding"] || "").includes("gzip")) {
         res.setHeader("Content-Encoding", "gzip");
         res.setHeader("Vary", "Accept-Encoding");
@@ -2404,7 +2409,7 @@ app.put("/api/roles/:id", ownerOnly, async(req,res)=>{
     const permissions=req.body.permissions===undefined ? old.permissions : validateRolePermissions(req.body.permissions);
     if(!name || !permissions) return res.status(400).json({error:"Invalid role name or permission matrix."});
     const {rows}=await pool.query("UPDATE aos_roles SET name=$1,permissions=$2,updated_at=now() WHERE id=$3 RETURNING *",[name,JSON.stringify(permissions),id]);
-    await pool.query("UPDATE users SET session_version=session_version+1 WHERE role_id=$1",[id]); res.json(rows[0]);
+    await pool.query("UPDATE users SET session_version=session_version+1 WHERE role_id=$1",[id]); authUserCache.clear(); res.json(rows[0]);
   }catch(e){res.status(500).json({error:"Could not update role."});}
 });
 app.delete("/api/roles/:id", ownerOnly, async(req,res)=>{
@@ -2494,6 +2499,7 @@ app.put("/api/users/:id", ownerOnly, async (req, res) => {
     sets.push("session_version = session_version + 1");
     vals.push(id);
     const { rows } = await pool.query(`UPDATE users SET ${sets.join(", ")} WHERE id = $${vals.length} RETURNING ${USER_COLS}`, vals);
+    authUserCache.clear();
     await logActivity(pool, req.user, "user_updated", "user", String(id), `${req.user.name} updated ${t.name}: ${Object.entries(req.body).map(([k, v]) => k + "=" + v).join(", ")}`);
     res.json(rows[0]);
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -2507,6 +2513,7 @@ app.post("/api/users/:id/reset-password", ownerOnly, async (req, res) => {
     if (t.role === "owner") return res.status(400).json({ error: "Owner no password aahiya thi reset nathi thato." });
     const temp = tempPassword();
     await pool.query("UPDATE users SET password_hash = $1, must_change_password = TRUE, session_version = session_version + 1 WHERE id = $2", [await hashPassword(temp), id]);
+    authUserCache.clear();
     await logActivity(pool, req.user, "password_reset", "user", String(id), `${req.user.name} reset password for ${t.name}`);
     res.json({ tempPassword: temp });
   } catch (err) { res.status(500).json({ error: err.message }); }

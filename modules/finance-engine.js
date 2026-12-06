@@ -149,8 +149,10 @@ async function withFinanceTx(pool, user, fn) {
   if (!Number.isInteger(uid) || uid <= 0) throw new Error("Valid authenticated user required.");
   const client = await pool.connect();
   try {
-    await client.query("BEGIN");
-    await client.query("SELECT set_config('app.current_user_id', $1, true)", [String(uid)]);
+    await Promise.all([
+      client.query("BEGIN"),
+      client.query("SELECT set_config('app.current_user_id', $1, true)", [String(uid)])
+    ]);
     const res = await fn(client, uid);
     await client.query("COMMIT");
     return res;

@@ -223,7 +223,7 @@
         await Promise.all([metaTask, viewTask]);
       }
     } catch (err) {
-      body.innerHTML = `<div class="card"><p style="color:var(--danger);font-weight:600">${esc(err.message)}</p></div>`;
+      body.innerHTML = `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><p style="color:var(--danger);font-weight:600;margin:0">${esc(err.message)}</p><button type="button" class="btn btn-outline btn-sm" data-mf-action="retry-tab"><i class="fa-solid fa-rotate"></i> Retry</button></div>`;
     }
   }
 
@@ -1751,6 +1751,7 @@
     else if (action === "run-report") { mf.reportFrom = $("#mfReportFrom")?.value || ""; mf.reportTo = $("#mfReportTo")?.value || ""; render("reports"); }
     else if (action === "export-csv") exportCurrentReportCsv();
     else if (action === "export-pdf") exportCurrentReportPdf();
+    else if (action === "retry-tab") { render(mf.tab); }
     else if (action === "reset-tx-filters") {
       mf.txFilters = { search: "", scope: "all", txType: "all", accountId: "all", status: "all", from: "", to: "" };
       render("transactions");

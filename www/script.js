@@ -60,10 +60,22 @@
   /* API helpers                                                        */
   /* ------------------------------------------------------------------ */
   async function api(url, options = {}) {
-    const res = await fetch(url, {
-      headers: { "Content-Type": "application/json" },
-      ...options
-    });
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutMs = Number(options.timeoutMs) || 25000;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    let res;
+    try {
+      res = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl ? ctrl.signal : undefined,
+        ...options
+      });
+    } catch (err) {
+      if (err?.name === "AbortError") throw new Error("Server slow che / timeout thayu — pharithi try karo.");
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     if (res.status === 401) {
       window.location.href = "/login";
       throw new Error("Session purou thayu — pharithi login karo.");
