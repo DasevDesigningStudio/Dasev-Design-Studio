@@ -1,9 +1,9 @@
 {
-"appId": "com.dasev.aos",
-"appName": "Agency Operating System",
+  "appId": "com.dasev.ddsplayflow",
+  "appName": "DDSOS",
   "webDir": "www",
   "server": {
-    "url": "https://payflow-o49g.onrender.com",
+    "url": "https://agancyos.in",
     "cleartext": false
   }
 }

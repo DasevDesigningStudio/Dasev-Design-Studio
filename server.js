@@ -629,7 +629,7 @@ table{border-collapse:collapse;width:100%;background:#fff;font-size:14px}th,td{p
 // Only serve the real front-end files (NOT server.js, data.json, .env, etc.) with mtime-checked gzip cache.
 const STATIC_MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8" };
 const staticFileCache = new Map();
-["style.css", "script.js", "my-finance.js", "index.html"].forEach((f) => {
+["style.css", "script.js", "my-finance.js", "mobile-app.js", "index.html"].forEach((f) => {
   app.get("/" + f, (req, res) => {
     try {
       const full = path.join(__dirname, f);

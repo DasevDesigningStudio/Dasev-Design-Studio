@@ -431,6 +431,7 @@
     if (view === "backup") renderBackupList();
     if (view === "my-finance") window.AgencyMyFinance?.render(arg || "overview");
 
+    window.AgencyOSMobile?.onViewChange?.(view, arg);
     closeSidebarMobile();
   }
 
@@ -1208,6 +1209,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     if (todaySpentEl) todaySpentEl.textContent = fmtMoney(spentToday);
     $("#progressPercent").textContent = `${d.paymentProgress}%`;
     $("#progressFill").style.width = `${Math.min(d.paymentProgress, 100)}%`;
+    window.AgencyOSMobile?.refreshIfActive?.("dashboard");
 
     // Recent payments table
     const recentBody = $("#recentPaymentsTable tbody");
@@ -8473,7 +8475,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   /* ---- Roles: what this logged-in user may see ---- */
   const ROLE_LABEL = { owner: "Owner", manager: "Manager", sales: "Sales", finance: "Finance", editor: "Editor", designer: "Designer", shooter: "Shooter", sm: "Social media", viewer: "Viewer" };
   const TEAM_ROLES = ["manager", "sales", "finance", "editor", "designer", "shooter", "sm", "viewer"];
-  const VIEW_MODULE = { tasks: "tasks", dashboard: "dashboard", calendar: "calendar", clients: "clients", leads: "leads", payments: "payments", expenses: "expenses", "my-finance": "my_finance", reports: "reports", categories: "payments", export: "reports", backup: "backup", settings: "settings", packages: "clients", management: "clients", work: "work", "content-production": "work", whatsapp: "payments" };
+  const VIEW_MODULE = { tasks: "tasks", dashboard: "dashboard", calendar: "calendar", clients: "clients", leads: "leads", payments: "payments", expenses: "expenses", "my-finance": "my_finance", reports: "reports", categories: "payments", export: "reports", backup: "backup", settings: "settings", packages: "clients", management: "clients", work: "work", "content-production": "work", whatsapp: "payments", "mob-project": "work", "mob-revisions": "work", "mob-assets": "work" };
   const can = (m) => {
     if (!state.me) return false;
     if (state.me.roleId) return state.me.permissions?.[m]?.view === true || state.me.permissions?.[m]?.manage === true;
@@ -9125,7 +9127,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     };
   }
 
-  /* Expose safe internal helpers to modular My Finance script (same origin) */
+  /* Expose safe internal helpers to modular My Finance & Mobile UI scripts (same origin) */
   window.AgencyOSMyFinanceBridge = {
     api,
     fmtMoney,
@@ -9135,10 +9137,40 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     escapeHtml,
     initials,
     can,
+    canAction,
     openConfirm,
     getMe: () => state.me,
     getSettings: () => state.settings,
     refreshPayments: async () => { if (can("payments")) state.payments = await Api.getPayments(); }
+  };
+
+  window.AgencyOSMobileBridge = {
+    api,
+    fmtMoney,
+    fmtDate,
+    showToast,
+    escapeHtml,
+    initials,
+    can,
+    canAction,
+    setActiveView,
+    getState: () => state,
+    getTasks: () => TASKS.list,
+    setTasks: (list) => { TASKS.list = Array.isArray(list) ? list : []; TASKS.loaded = true; updateTaskBadge(); },
+    loadDashboard,
+    openPaymentModal,
+    openClientDrawer,
+    taskOpenModal,
+    openAddWorkModal: () => { $("#workAddSingleBtn")?.click(); },
+    openWeDetail: (id) => {
+      if (id) {
+        window.location.hash = `work/${encodeURIComponent(id)}`;
+      }
+    },
+    toggleDarkMode: () => $("#darkModeToggle")?.click(),
+    openNotif: () => $("#notifBtn")?.click(),
+    openSidebar: () => $("#burgerBtn")?.click(),
+    logout: () => $("#logoutBtn")?.click()
   };
 
   /* ------------------------------------------------------------------ */

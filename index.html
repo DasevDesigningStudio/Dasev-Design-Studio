@@ -14,14 +14,30 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
 <!-- Styles -->
-<link rel="stylesheet" href="style.css?v=36" />
+<link rel="stylesheet" href="style.css?v=37" />
 </head>
 <body>
 
-<!-- ============================ LOADER ============================ -->
+<!-- ============================ LOADER / SPLASH ============================ -->
 <div id="appLoader" class="app-loader">
-  <div class="loader-ring"></div>
-  <p>Loading AgencyOS…</p>
+  <div class="dds-splash-card">
+    <div class="dds-logo-row" aria-label="DDSOS">
+      <svg class="dds-logo-mark" width="54" height="48" viewBox="0 0 54 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path d="M6 6H24C36 6 44 13.5 44 24C44 34.5 36 42 24 42H6V6Z" stroke="#22c7b8" stroke-width="5" stroke-linejoin="round"/>
+        <path d="M16 15H24C30 15 34 18.8 34 24C34 29.2 30 33 24 33H16V15Z" fill="#22c7b8" fill-opacity="0.22"/>
+      </svg>
+      <div class="dds-wordmark">
+        <span class="dds-title">DDSOS</span>
+        <span class="dds-sub">DASEV DESIGN STUDIO</span>
+        <span class="dds-os">OPERATING SYSTEM</span>
+      </div>
+    </div>
+    <p class="dds-tagline">MANAGE &nbsp;•&nbsp; DESIGN &nbsp;•&nbsp; DELIVER</p>
+  </div>
+  <div class="dds-splash-foot">
+    <p class="dds-load-text">Loading…</p>
+    <div class="dds-progress-track"><div class="dds-progress-fill"></div></div>
+  </div>
 </div>
 
 <!-- ============================ SIDEBAR ============================ -->
@@ -121,6 +137,16 @@
         <span class="profile-name">Jay Kodavla</span>
         <i class="fa-solid fa-chevron-down"></i>
       </button>
+    </div>
+  </header>
+
+  <!-- MOBILE NATIVE APP BAR (<= 768px only) -->
+  <header class="mob-topbar" id="mobTopbar">
+    <button type="button" class="mob-top-btn" id="mobTopLeftBtn" aria-label="Menu"><i class="fa-solid fa-bars"></i></button>
+    <h1 class="mob-top-title" id="mobTopTitle">Dashboard</h1>
+    <div class="mob-top-right">
+      <button type="button" class="mob-top-btn" id="mobTopNotifBtn" aria-label="Notifications"><i class="fa-regular fa-bell"></i><span class="mob-notif-dot" id="mobNotifDot" hidden></span></button>
+      <button type="button" class="mob-top-fab" id="mobTopAddBtn" aria-label="Add" hidden><i class="fa-solid fa-plus"></i></button>
     </div>
   </header>
 
@@ -1577,7 +1603,22 @@
       </div>
     </section>
 
+    <!-- ======================= MOBILE NATIVE SCREENS (<= 768px) ======================= -->
+    <section class="view" id="view-mob-project"></section>
+    <section class="view" id="view-mob-revisions"></section>
+    <section class="view" id="view-mob-assets"></section>
+    <section class="view" id="view-mob-more"></section>
+
   </main>
+
+  <!-- MOBILE 5-TAB BOTTOM NAVIGATION (<= 768px only) -->
+  <nav class="mob-bottom-nav" id="mobBottomNav" aria-label="Mobile Navigation">
+    <button type="button" class="mob-bnav-btn active" data-mob-nav="dashboard"><i class="fa-solid fa-house"></i><span>Dashboard</span></button>
+    <button type="button" class="mob-bnav-btn" data-mob-nav="clients"><i class="fa-regular fa-address-book"></i><span>Clients</span></button>
+    <button type="button" class="mob-bnav-btn" data-mob-nav="work"><i class="fa-regular fa-folder-open"></i><span>Projects</span></button>
+    <button type="button" class="mob-bnav-btn" data-mob-nav="tasks"><i class="fa-regular fa-square-check"></i><span>Tasks</span></button>
+    <button type="button" class="mob-bnav-btn" data-mob-nav="mob-more"><i class="fa-solid fa-ellipsis"></i><span>More</span></button>
+  </nav>
 </div>
 
 <!-- ============================ MODALS ============================ -->
@@ -2799,7 +2840,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js"></script>
-<script src="script.js?v=33"></script>
-<script src="my-finance.js?v=3"></script>
+<script src="script.js?v=34"></script>
+<script src="my-finance.js?v=4"></script>
+<script src="mobile-app.js?v=1"></script>
 </body>
 </html>
