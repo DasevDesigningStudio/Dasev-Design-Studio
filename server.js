@@ -31,8 +31,13 @@ app.use((req, res, next) => {
         !res.getHeader("Content-Encoding") &&
         (typeof body === "string" || Buffer.isBuffer(body))
       ) {
+        if (typeof body === "string" && !res.getHeader("Content-Type")) {
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+        }
+        const ct = String(res.getHeader("Content-Type") || "");
+        const compressible = typeof body === "string" || /^(text\/|application\/(json|javascript|xml|svg\+xml))/i.test(ct);
         const len = Buffer.byteLength(body);
-        if (len >= 1024) {
+        if (compressible && len >= 1024) {
           const gz = zlib.gzipSync(body);
           res.setHeader("Content-Encoding", "gzip");
           res.setHeader("Vary", "Accept-Encoding");

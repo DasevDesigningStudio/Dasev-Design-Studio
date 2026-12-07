@@ -2,8 +2,16 @@
   "appId": "com.dasev.ddsplayflow",
   "appName": "DDSOS",
   "webDir": "www",
+  "backgroundColor": "#06201f",
   "server": {
     "url": "https://agancyos.in",
-    "cleartext": false
+    "cleartext": false,
+    "allowNavigation": [
+      "agancyos.in",
+      "*.agancyos.in"
+    ]
+  },
+  "android": {
+    "backgroundColor": "#06201f"
   }
 }
