@@ -4949,6 +4949,43 @@ body.dark-mode .mf-inline-alert { background: rgba(245, 158, 11, .16); color: #f
   .mob-greet h2 { font-size: 20px; font-weight: 700; margin: 0; }
   .mob-greet p { font-size: 12.5px; color: var(--text-muted); margin: 0; }
 
+  .mob-dash-actions { display: flex; align-items: center; gap: 8px; }
+  .mob-month-select {
+    flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 12px;
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    font-size: 13px; font-weight: 600; outline: none;
+  }
+  .mob-add-pay-btn {
+    height: 40px; padding: 0 14px; border-radius: 12px; border: none; flex-shrink: 0;
+    background: var(--accent); color: #fff; font-size: 13px; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .mob-snap-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .mob-snap-cell {
+    background: var(--bg); border-radius: 12px; padding: 10px 8px;
+    display: flex; flex-direction: column; gap: 3px; cursor: pointer;
+  }
+  .mob-snap-cell span { font-size: 10.5px; font-weight: 600; color: var(--text-muted); }
+  .mob-snap-cell b { font-family: var(--font-display); font-size: 14px; font-weight: 800; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mob-snap-cell b.is-teal { color: var(--accent); }
+  .mob-snap-cell b.is-success { color: var(--success); }
+  .mob-snap-cell b.is-warn { color: var(--warning); }
+  .mob-snap-cell b.is-danger { color: var(--danger); }
+  .mob-split-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .mob-split-tag {
+    font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+    background: var(--bg); color: var(--text-muted);
+  }
+  .mob-split-tag.is-done { background: var(--success-bg); color: var(--success); }
+  .mob-split-tag.is-warn { background: var(--warning-bg); color: #b45309; }
+  .mob-split-tag.is-danger { background: var(--danger-bg); color: var(--danger); }
+  .mob-pay-list { display: flex; flex-direction: column; margin-top: 6px; }
+  .mob-pay-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 0; border-bottom: 1px solid var(--border); cursor: pointer;
+  }
+  .mob-pay-row:last-child { border-bottom: none; padding-bottom: 2px; }
+
   .mob-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .mob-sec-head h3 { font-size: 15px; font-weight: 700; margin: 0; }
   .mob-sec-link { font-size: 12px; font-weight: 600; color: var(--accent); background: transparent; border: none; padding: 2px 4px; }

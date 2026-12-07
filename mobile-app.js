@@ -101,7 +101,7 @@
 
     const fab = $("#mobTopAddBtn");
     if (fab) {
-      const showFab = ["clients", "work", "tasks", "my-finance", "payments", "expenses"].includes(view);
+      const showFab = ["dashboard", "clients", "work", "tasks", "my-finance", "payments", "expenses"].includes(view);
       fab.hidden = !showFab;
       fab.dataset.target = view;
     }
@@ -142,7 +142,7 @@
   }
 
   /* =========================================================================
-     MOBILE DASHBOARD
+     MOBILE DASHBOARD (AgencyOS Payment Dashboard + Work Overview)
      ========================================================================= */
   async function renderMobDashboard() {
     const host = ensureHost("view-dashboard", "mobDashScreen");
@@ -155,8 +155,29 @@
     const items = mob.workItems || [];
     const sum = mob.workDash?.summary || {};
 
-    const activeProjects = items.filter((w) => w.status !== "Delivered").length;
     const todayStr = new Date().toISOString().slice(0, 10);
+    const thisMonth = todayStr.slice(0, 7);
+    const expenses = Array.isArray(st.expenses) ? st.expenses : [];
+    const monthlyExpenses = expenses
+      .filter((e) => String(e.date || "").slice(0, 7) === thisMonth)
+      .reduce((n, e) => n + (Number(e.amount) || 0), 0);
+    const spentToday = expenses
+      .filter((e) => e.date === todayStr)
+      .reduce((n, e) => n + (Number(e.amount) || 0), 0);
+    const curVal = Number(d.monthlyBusiness || 0);
+    const monthlyProfit = curVal - monthlyExpenses;
+
+    const deskSel = document.getElementById("dashboardMonthFilter");
+    const monthOpts = deskSel && deskSel.options.length
+      ? Array.from(deskSel.options).map((o) => `<option value="${esc(o.value)}"${o.value === deskSel.value ? " selected" : ""}>${esc(o.textContent)}</option>`).join("")
+      : `<option value="${esc(thisMonth)}">This Month</option>`;
+
+    const counts = d.statusCounts || { Paid: 0, Partial: 0, Pending: 0 };
+    const progPct = Math.max(0, Math.min(100, Number(d.paymentProgress || 0)));
+    const recentList = Array.isArray(d.recentPayments) ? d.recentPayments.slice(0, 5) : [];
+    const upcomingList = Array.isArray(d.upcomingDue) ? d.upcomingDue.slice(0, 5) : [];
+
+    const activeProjects = items.filter((w) => w.status !== "Delivered").length;
     const todayTasks = tasks.filter((t) => t.status !== "Completed" && (!t.dueDate || String(t.dueDate).slice(0, 10) <= todayStr)).length || tasks.filter((t) => t.status !== "Completed").length;
     const revCount = items.reduce((n, w) => n + (w.revisions || []).filter((r) => r.status !== "Resolved").length, 0) || sum.revision || 0;
 
@@ -168,7 +189,6 @@
 
     const trend = Array.isArray(d.monthlyChart) ? d.monthlyChart : [];
     const lastVal = trend.length >= 2 ? Number(trend[trend.length - 2]?.received || 0) : 0;
-    const curVal = Number(d.monthlyBusiness || 0);
     const deltaPct = lastVal > 0 ? Math.round(((curVal - lastVal) / lastVal) * 100) : 0;
 
     host.innerHTML = `
@@ -177,60 +197,99 @@
         <p>${esc(todayPretty())}</p>
       </div>
 
+      <div class="mob-dash-actions">
+        <select id="mobDashMonthSelect" class="mob-month-select" aria-label="Filter dashboard month">${monthOpts}</select>
+        ${bridge().canAction?.("payments", "create") ? `<button type="button" class="mob-add-pay-btn" data-mob-action="add-payment"><i class="fa-solid fa-plus"></i> Add Payment</button>` : ""}
+      </div>
+
       <div class="mob-sec-head">
-        <h3>Overview</h3>
-        <button type="button" class="mob-sec-link" data-mob-nav="my-finance">My Finance ›</button>
+        <h3>Payment Overview</h3>
+        <button type="button" class="mob-sec-link" data-mob-nav="payments">All Payments ›</button>
       </div>
 
       <div class="mob-kpi-2x2">
-        <div class="mob-kpi-box" data-mob-nav="work">
+        <div class="mob-kpi-box" data-mob-nav="payments">
           <div class="mob-kpi-top">
-            <span class="mob-kpi-lbl">Active Projects</span>
-            <span class="mob-kpi-ico teal"><i class="fa-regular fa-folder-open"></i></span>
+            <span class="mob-kpi-lbl">Total Business</span>
+            <span class="mob-kpi-ico teal"><i class="fa-solid fa-sack-dollar"></i></span>
           </div>
-          <span class="mob-kpi-val">${activeProjects}</span>
+          <span class="mob-kpi-val">${fmtMoney(d.totalBusiness || 0)}</span>
         </div>
-        <div class="mob-kpi-box" data-mob-nav="tasks">
+        <div class="mob-kpi-box" data-mob-nav="payments">
           <div class="mob-kpi-top">
-            <span class="mob-kpi-lbl">Today's Tasks</span>
-            <span class="mob-kpi-ico teal"><i class="fa-regular fa-square-check"></i></span>
+            <span class="mob-kpi-lbl">Received</span>
+            <span class="mob-kpi-ico green"><i class="fa-solid fa-circle-check"></i></span>
           </div>
-          <span class="mob-kpi-val">${todayTasks}</span>
-        </div>
-        <div class="mob-kpi-box" data-mob-nav="mob-revisions">
-          <div class="mob-kpi-top">
-            <span class="mob-kpi-lbl">Pending Revisions</span>
-            <span class="mob-kpi-ico amber"><i class="fa-solid fa-pen-to-square"></i></span>
-          </div>
-          <span class="mob-kpi-val">${revCount}</span>
+          <span class="mob-kpi-val">${fmtMoney(d.received || 0)}</span>
         </div>
         <div class="mob-kpi-box" data-mob-nav="payments">
           <div class="mob-kpi-top">
             <span class="mob-kpi-lbl">Pending Payments</span>
-            <span class="mob-kpi-ico teal"><i class="fa-solid fa-wallet"></i></span>
+            <span class="mob-kpi-ico amber"><i class="fa-solid fa-hourglass-half"></i></span>
           </div>
           <span class="mob-kpi-val">${fmtMoney(d.pending || 0)}</span>
         </div>
-      </div>
-
-      <div class="mob-card">
-        <div class="mob-sec-head">
-          <h3>Project Timeline</h3>
-          <button type="button" class="mob-sec-link" data-mob-nav="work">View All ›</button>
-        </div>
-        <div class="mob-timeline-row">
-          <div class="mob-tstep"><div class="mob-tnum c1">${cCreated}</div><span>Created</span></div>
-          <div class="mob-tstep"><div class="mob-tnum c2">${cDesign}</div><span>Designing</span></div>
-          <div class="mob-tstep"><div class="mob-tnum c3">${cReview}</div><span>Review</span></div>
-          <div class="mob-tstep"><div class="mob-tnum c4">${cPending}</div><span>Pending</span></div>
-          <div class="mob-tstep"><div class="mob-tnum c5">${cDone}</div><span>Completed</span></div>
+        <div class="mob-kpi-box" data-mob-nav="clients">
+          <div class="mob-kpi-top">
+            <span class="mob-kpi-lbl">Total Clients</span>
+            <span class="mob-kpi-ico teal"><i class="fa-solid fa-users"></i></span>
+          </div>
+          <span class="mob-kpi-val">${Number(d.totalClients || 0)}</span>
         </div>
       </div>
 
       <div class="mob-card">
         <div class="mob-sec-head">
-          <h3>Monthly Income</h3>
-          <button type="button" class="mob-sec-link" data-mob-nav="my-finance">View All ›</button>
+          <h3>This Month Summary</h3>
+          <button type="button" class="mob-sec-link" data-mob-nav="my-finance">My Finance ›</button>
+        </div>
+        <div class="mob-snap-3">
+          <div class="mob-snap-cell" data-mob-nav="payments">
+            <span>Income</span>
+            <b class="is-teal">${fmtMoney(curVal)}</b>
+          </div>
+          <div class="mob-snap-cell" data-mob-nav="expenses">
+            <span>Expenses</span>
+            <b class="is-danger">${fmtMoney(monthlyExpenses)}</b>
+          </div>
+          <div class="mob-snap-cell" data-mob-nav="reports">
+            <span>Net Profit</span>
+            <b class="${monthlyProfit >= 0 ? "is-success" : "is-danger"}">${fmtMoney(monthlyProfit)}</b>
+          </div>
+        </div>
+      </div>
+
+      <div class="mob-card">
+        <div class="mob-sec-head">
+          <h3>Today's Snapshot</h3>
+          <span style="font-size:12px;font-weight:700;color:var(--accent)">${progPct}% Collected</span>
+        </div>
+        <div class="mob-snap-3">
+          <div class="mob-snap-cell">
+            <span>Collected Today</span>
+            <b class="is-success">${fmtMoney(d.todaysCollection || 0)}</b>
+          </div>
+          <div class="mob-snap-cell">
+            <span>Pending Today</span>
+            <b class="is-warn">${fmtMoney(d.todaysPending || 0)}</b>
+          </div>
+          <div class="mob-snap-cell">
+            <span>Spent Today</span>
+            <b class="is-danger">${fmtMoney(spentToday)}</b>
+          </div>
+        </div>
+        <div class="mob-prog-bar" style="margin-top:12px"><span style="width:${progPct}%"></span></div>
+        <div class="mob-split-pills">
+          <span class="mob-split-tag is-done">Paid · ${Number(counts.Paid || 0)}</span>
+          <span class="mob-split-tag is-warn">Partial · ${Number(counts.Partial || 0)}</span>
+          <span class="mob-split-tag is-danger">Pending · ${Number(counts.Pending || 0)}</span>
+        </div>
+      </div>
+
+      <div class="mob-card">
+        <div class="mob-sec-head">
+          <h3>Monthly Income Trend</h3>
+          <button type="button" class="mob-sec-link" data-mob-nav="payments">Payments ›</button>
         </div>
         <div class="mob-income-top">
           <div>
@@ -240,6 +299,75 @@
           <span class="muted">Received: ${fmtMoney(d.received || 0)}</span>
         </div>
         <div class="mob-income-chart"><canvas id="mobDashIncomeChart"></canvas></div>
+      </div>
+
+      <div class="mob-card">
+        <div class="mob-sec-head">
+          <h3>Upcoming Due Payments</h3>
+          <button type="button" class="mob-sec-link" data-mob-nav="payments">View All ›</button>
+        </div>
+        <div class="mob-pay-list">
+          ${upcomingList.length ? upcomingList.map((p) => `
+            <div class="mob-pay-row" data-mob-nav="payments">
+              <div class="mob-item-body">
+                <div class="mob-item-title">${esc(p.clientName)}</div>
+                <div class="mob-item-sub">Due ${esc(fmtDate(p.dueDate))}</div>
+              </div>
+              <b style="color:var(--warning);font-size:13.5px;white-space:nowrap">${fmtMoney(p.pendingAmount)}</b>
+            </div>
+          `).join("") : `<div style="font-size:12.5px;color:var(--text-muted);padding:8px 0">No upcoming due payments.</div>`}
+        </div>
+      </div>
+
+      <div class="mob-card">
+        <div class="mob-sec-head">
+          <h3>Recent Payments</h3>
+          <button type="button" class="mob-sec-link" data-mob-nav="payments">View All ›</button>
+        </div>
+        <div class="mob-pay-list">
+          ${recentList.length ? recentList.map((p) => {
+            const tone = p.status === "Paid" ? "is-done" : (p.status === "Partial" ? "is-warn" : "is-danger");
+            return `
+            <div class="mob-pay-row" data-mob-nav="payments">
+              <div class="mob-item-body">
+                <div class="mob-item-title">${esc(p.clientName)}</div>
+                <div class="mob-item-sub">${esc(p.category || "Payment")} · ${esc(fmtDate(p.date))}</div>
+              </div>
+              <div style="text-align:right;flex-shrink:0">
+                <div style="font-weight:700;font-size:13.5px">${fmtMoney(p.totalAmount)}</div>
+                <span class="mob-stage-pill ${tone}" style="display:inline-block;margin-top:3px;font-size:10px;padding:2px 8px">${esc(p.status)}</span>
+              </div>
+            </div>`;
+          }).join("") : `<div style="font-size:12.5px;color:var(--text-muted);padding:8px 0">No recent payments yet.</div>`}
+        </div>
+      </div>
+
+      <div class="mob-card">
+        <div class="mob-sec-head">
+          <h3>Agency Work Overview</h3>
+          <button type="button" class="mob-sec-link" data-mob-nav="work">Projects ›</button>
+        </div>
+        <div class="mob-snap-3" style="margin-bottom:12px">
+          <div class="mob-snap-cell" data-mob-nav="work">
+            <span>Active Projects</span>
+            <b>${activeProjects}</b>
+          </div>
+          <div class="mob-snap-cell" data-mob-nav="tasks">
+            <span>Today's Tasks</span>
+            <b>${todayTasks}</b>
+          </div>
+          <div class="mob-snap-cell" data-mob-nav="mob-revisions">
+            <span>Revisions</span>
+            <b class="is-warn">${revCount}</b>
+          </div>
+        </div>
+        <div class="mob-timeline-row">
+          <div class="mob-tstep"><div class="mob-tnum c1">${cCreated}</div><span>Created</span></div>
+          <div class="mob-tstep"><div class="mob-tnum c2">${cDesign}</div><span>Designing</span></div>
+          <div class="mob-tstep"><div class="mob-tnum c3">${cReview}</div><span>Review</span></div>
+          <div class="mob-tstep"><div class="mob-tnum c4">${cPending}</div><span>Pending</span></div>
+          <div class="mob-tstep"><div class="mob-tnum c5">${cDone}</div><span>Completed</span></div>
+        </div>
       </div>
     `;
 
@@ -598,7 +726,7 @@
 
     $("#mobTopAddBtn")?.addEventListener("click", () => {
       const t = $("#mobTopAddBtn")?.dataset.target;
-      if (t === "clients" || t === "payments") bridge().openPaymentModal?.();
+      if (t === "dashboard" || t === "clients" || t === "payments") bridge().openPaymentModal?.();
       else if (t === "work") bridge().openAddWorkModal?.();
       else if (t === "tasks") bridge().taskOpenModal?.();
       else if (t === "expenses") $("#addExpenseBtn")?.click();
@@ -660,7 +788,19 @@
 
       const act = e.target.closest("[data-mob-action]")?.dataset.mobAction;
       if (act === "dark-mode") { bridge().toggleDarkMode?.(); renderMobMore(); }
+      else if (act === "add-payment") bridge().openPaymentModal?.();
       else if (act === "logout") bridge().logout?.();
+    });
+
+    document.getElementById("content")?.addEventListener("change", (e) => {
+      if (!isMobile()) return;
+      if (e.target.id === "mobDashMonthSelect") {
+        const deskSel = document.getElementById("dashboardMonthFilter");
+        if (deskSel) {
+          deskSel.value = e.target.value;
+          deskSel.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }
     });
 
     document.getElementById("content")?.addEventListener("input", (e) => {
