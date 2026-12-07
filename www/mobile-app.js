@@ -97,7 +97,7 @@
       leftBtn.dataset.mode = isSub ? "back" : "menu";
     }
     const titleEl = $("#mobTopTitle");
-    if (titleEl) titleEl.textContent = titles[view] || "DDSOS";
+    if (titleEl) titleEl.textContent = titles[view] || "AgencyOS";
 
     const fab = $("#mobTopAddBtn");
     if (fab) {
@@ -570,7 +570,7 @@
         </div>
         <div class="mob-version-box">
           <i class="fa-solid fa-wave-square" style="color:var(--accent)"></i>
-          <div><b>DDSOS v1.0.0</b><div style="font-size:11px">© 2026 Dasev Design Studio</div></div>
+          <div><b>AgencyOS v1.0.0</b><div style="font-size:11px">© 2026 Dasev Design Studio</div></div>
         </div>
       </div>
     `;

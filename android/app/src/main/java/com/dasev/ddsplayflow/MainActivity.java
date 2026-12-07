@@ -68,7 +68,7 @@ public class MainActivity extends BridgeActivity {
             + ".btn{display:inline-block;width:100%;padding:13px 18px;border:none;border-radius:12px;"
             + "background:#17998c;color:#fff;font-size:15px;font-weight:700;cursor:pointer;}"
             + "</style></head><body><div class='card'>"
-            + "<div class='logo'>D<span>DSOS</span></div>"
+            + "<div class='logo'>Agency<span>OS</span></div>"
             + "<div style='font-size:15px;font-weight:700;'>Connection Issue</div>"
             + "<div class='sub'>Server connect thati nathi (" + safeReason + "). Internet check kari ne pharithi try karo.</div>"
             + "<button class='btn' onclick=\"location.replace('" + TARGET_URL + "')\">Retry</button>"
