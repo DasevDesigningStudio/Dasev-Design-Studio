@@ -1,5 +1,5 @@
 /* ============================================================================
-   DDSOS Mobile App UI Module (<= 768px & Android APK)
+   AgencyOS Mobile App UI Module (<= 768px & Android APK)
    Uses AgencyOSMobileBridge + live API endpoints cleanly without touching Desktop.
    ============================================================================ */
 (() => {
