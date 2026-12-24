@@ -1029,6 +1029,21 @@
   function exportCurrentReportPdf() {
     const rep = mf.reportData;
     if (!rep) return;
+    if (typeof bridge().makeReportPdf === "function") {
+      const cols = rep.columns || [];
+      bridge().makeReportPdf({
+        title: `My Finance — ${rep.title}`,
+        range: { label: `Generated: ${todayIso()}` },
+        head: cols,
+        body: (rep.rows || []).map((r) => r.map((v) => String(v ?? ""))),
+        foot: [],
+        color: [18, 117, 108],
+        footColor: [230, 240, 239],
+        landscape: cols.length > 6,
+        filename: `AgencyOS_${mf.reportType}_${todayIso()}.pdf`
+      });
+      return;
+    }
     const jspdf = window.jspdf;
     if (!jspdf?.jsPDF) { toast("PDF library loading — thodi var ma try karo.", "error"); return; }
     const doc = new jspdf.jsPDF({ orientation: (rep.columns || []).length > 6 ? "landscape" : "portrait" });
