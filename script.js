@@ -3128,22 +3128,25 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     const padY = cellPadY || 8;
     const padX = cellPadX || 8;
 
+    const colWrapCss = (i) => (columnStyles && columnStyles[i] && columnStyles[i].noWrap)
+      ? "white-space:nowrap;"
+      : "word-break:break-word;overflow-wrap:anywhere;";
     const colgroupHtml = `<colgroup>${colWidths.map((w) => `<col style="width:${w.toFixed(1)}px;">`).join("")}</colgroup>`;
     const baseTableStyle = `width:${contentW}px;table-layout:fixed;border-collapse:collapse;font-family:${PDF_FONT_STACK};font-size:${fs}px;line-height:1.45;letter-spacing:0;word-spacing:0;font-variant-ligatures:normal;`;
-    const thStyle = () => `background:${headBg};color:#ffffff;font-weight:700;text-align:left;padding:${padY + 1}px ${padX}px;vertical-align:middle;word-break:break-word;overflow-wrap:anywhere;border:0;`;
-    const theadHtml = `<thead><tr>${head.map((h) => `<th style="${thStyle()}">${escapeHtml(h)}</th>`).join("")}</tr></thead>`;
+    const thStyle = (i) => `background:${headBg};color:#ffffff;font-weight:700;text-align:left;padding:${padY + 1}px ${padX}px;vertical-align:middle;${colWrapCss(i)}border:0;`;
+    const theadHtml = `<thead><tr>${head.map((h, i) => `<th style="${thStyle(i)}">${escapeHtml(h)}</th>`).join("")}</tr></thead>`;
 
     const buildRowHtml = (row, rowIdx) => {
       const bg = rowIdx % 2 === 1 ? altBg : "#ffffff";
       const cells = row.map((val, colIdx) => {
         const extra = buildPdfCellStyle(onCell, "body", rowIdx, colIdx);
-        return `<td style="background:${bg};color:#1e293b;padding:${padY}px ${padX}px;vertical-align:top;word-break:break-word;overflow-wrap:anywhere;border-bottom:1px solid #eef2f5;${extra}">${escapeHtml(val)}</td>`;
+        return `<td style="background:${bg};color:#1e293b;padding:${padY}px ${padX}px;vertical-align:top;${colWrapCss(colIdx)}border-bottom:1px solid #eef2f5;${extra}">${escapeHtml(val)}</td>`;
       }).join("");
       return `<tr>${cells}</tr>`;
     };
 
     const tfootHtml = foot && foot.length
-      ? `<tfoot><tr>${foot.map((val) => `<td style="background:${footBg};color:#141414;font-weight:700;padding:${padY + 1}px ${padX}px;vertical-align:middle;word-break:break-word;overflow-wrap:anywhere;border:0;">${escapeHtml(val)}</td>`).join("")}</tr></tfoot>`
+      ? `<tfoot><tr>${foot.map((val, colIdx) => `<td style="background:${footBg};color:#141414;font-weight:700;padding:${padY + 1}px ${padX}px;vertical-align:middle;${colWrapCss(colIdx)}border:0;">${escapeHtml(val)}</td>`).join("")}</tr></tfoot>`
       : "";
 
     const summaryHtml = summary && summary.length
@@ -3390,7 +3393,16 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       makeReportPdf({
         title: "Pending Payments", range,
         landscape: true,
-        columnStyles: { 3: { cellWidth: 70 } },
+        columnStyles: {
+          0: { cellWidth: 46, noWrap: true },
+          1: { cellWidth: 36, noWrap: true },
+          2: { cellWidth: 20, noWrap: true },
+          3: { cellWidth: 75 },
+          4: { cellWidth: 22, noWrap: true },
+          5: { cellWidth: 22, noWrap: true },
+          6: { cellWidth: 22, noWrap: true },
+          7: { cellWidth: 26, noWrap: true }
+        },
         head: ["Client", "Mobile", "Category", "Work Details", "Total", "Paid", "Pending", "Due Date"],
         body: rows.map((p) => [p.clientName || "—", p.mobile || "—", p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), pdfMoney(p.pendingAmount), p.dueDate ? fmtDate(p.dueDate) : "—"]),
         foot: ["", "", "", "Total", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), pdfMoney(sum(rows, (p) => p.pendingAmount)), ""],
@@ -3423,7 +3435,16 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       makeReportPdf({
         title: "Received Payments", range,
         landscape: true,
-        columnStyles: { 4: { cellWidth: 65 } },
+        columnStyles: {
+          0: { cellWidth: 25, noWrap: true },
+          1: { cellWidth: 42, noWrap: true },
+          2: { cellWidth: 36 },
+          3: { cellWidth: 20, noWrap: true },
+          4: { cellWidth: 76 },
+          5: { cellWidth: 23, noWrap: true },
+          6: { cellWidth: 23, noWrap: true },
+          7: { cellWidth: 24, noWrap: true }
+        },
         head: ["Date", "Client", "Business", "Category", "Work Details", "Total", "Received", "Status"],
         body: rows.map((p) => [fmtDate(p.date), p.clientName || "—", p.businessName || "—", p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), p.status || "—"]),
         foot: ["", "", "", "", "Total", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), ""],
