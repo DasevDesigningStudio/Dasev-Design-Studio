@@ -2280,17 +2280,263 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     return readPeriod($("#pdfMonthSelect"), $("#pdfFrom"), $("#pdfTo"));
   }
 
-  function makeReportPdf({ title, range, head, body, foot, color, footColor, filename, summary, onCell, landscape, columnStyles }) {
+  let _pdfBusy = false;
+
+  const PDF_FONT_STACK = "'Montserrat', 'Anek Gujarati', 'Nirmala UI', 'Shruti', 'Noto Sans Gujarati', 'Segoe UI', sans-serif";
+  const GUJARATI_SAMPLE = "અઆઇઈઉઊએઐઓઔકખગઘચછજઝટઠડઢણતથદધનપફબભમયરલવશષસહળક્ષજ્ઞાિીુૂૃેૈોૌ્ંઃ૦૧૨૩૪૫૬૭૮૯";
+
+  function pdfRgb(arr, fallback) {
+    if (Array.isArray(arr) && arr.length === 3) return `rgb(${arr[0]}, ${arr[1]}, ${arr[2]})`;
+    if (typeof arr === "number") return `rgb(${arr}, ${arr}, ${arr})`;
+    return fallback || "rgb(20, 20, 20)";
+  }
+
+  async function ensureGujaratiPdfFonts(extraText) {
+    if (!document.fonts || !document.fonts.load) return;
+    const sample = GUJARATI_SAMPLE + String(extraText || "").slice(0, 300);
+    const timeout = new Promise((resolve) => setTimeout(resolve, 4000));
+    const loader = Promise.allSettled([
+      document.fonts.load('400 12px "Montserrat"', "AgencyOS Pending Payments Rs. 1,234.56 ABC xyz"),
+      document.fonts.load('700 12px "Montserrat"', "AgencyOS Pending Payments Rs. 1,234.56 ABC xyz"),
+      document.fonts.load('400 12px "Anek Gujarati"', sample),
+      document.fonts.load('700 12px "Anek Gujarati"', sample)
+    ]).then(() => document.fonts.ready);
+    await Promise.race([loader, timeout]);
+  }
+
+  function resolvePdfColWidths(colCount, tableWidthPx, columnStyles, mmToPx) {
+    const fixed = [];
+    let fixedTotal = 0;
+    let flexCount = 0;
+    for (let i = 0; i < colCount; i++) {
+      const wMm = columnStyles && columnStyles[i] && Number(columnStyles[i].cellWidth);
+      if (wMm > 0) {
+        const wPx = wMm * mmToPx;
+        fixed[i] = wPx;
+        fixedTotal += wPx;
+      } else {
+        fixed[i] = 0;
+        flexCount++;
+      }
+    }
+    if (fixedTotal >= tableWidthPx * 0.92 || flexCount === 0) {
+      const scale = fixedTotal > 0 ? tableWidthPx / fixedTotal : 1;
+      return fixed.map((w) => (w > 0 ? w * scale : tableWidthPx / colCount));
+    }
+    const rem = (tableWidthPx - fixedTotal) / flexCount;
+    return fixed.map((w) => (w > 0 ? w : rem));
+  }
+
+  function buildPdfCellStyle(onCell, section, rowIdx, colIdx) {
+    if (typeof onCell !== "function") return "";
+    const hd = { section, row: { index: rowIdx }, column: { index: colIdx }, cell: { styles: {} } };
+    try { onCell(hd); } catch (_) { return ""; }
+    const st = hd.cell.styles || {};
+    let css = "";
+    if (st.textColor !== undefined) css += `color:${pdfRgb(st.textColor)};`;
+    if (st.fillColor !== undefined) css += `background:${pdfRgb(st.fillColor)};`;
+    if (st.fontStyle === "bold") css += "font-weight:700;";
+    if (st.fontStyle === "italic") css += "font-style:italic;";
+    return css;
+  }
+
+  async function renderPdfSectionPages({ title, subtitle, summary, head, body, foot, color, footColor, alternateColor, onCell, columnStyles, landscape, fontSizePx, cellPadY, cellPadX }) {
+    const pageWMm = landscape ? 297 : 210;
+    const pageHMm = landscape ? 210 : 297;
+    const mmToPx = 96 / 25.4;
+    const pageWPx = Math.round(pageWMm * mmToPx);
+    const pageHPx = Math.round(pageHMm * mmToPx);
+    const marginX = Math.round(14 * mmToPx);
+    const marginTop = Math.round(12 * mmToPx);
+    const marginBottom = Math.round(14 * mmToPx);
+    const contentW = pageWPx - marginX * 2;
+    const colWidths = resolvePdfColWidths(head.length, contentW, columnStyles, mmToPx);
+
+    const headBg = pdfRgb(color, "rgb(18, 117, 108)");
+    const footBg = pdfRgb(footColor, "rgb(230, 240, 239)");
+    const altBg = pdfRgb(alternateColor, "rgb(248, 250, 250)");
+    const fs = fontSizePx || 11.5;
+    const padY = cellPadY || 8;
+    const padX = cellPadX || 8;
+
+    const colgroupHtml = `<colgroup>${colWidths.map((w) => `<col style="width:${w.toFixed(1)}px;">`).join("")}</colgroup>`;
+    const baseTableStyle = `width:${contentW}px;table-layout:fixed;border-collapse:collapse;font-family:${PDF_FONT_STACK};font-size:${fs}px;line-height:1.45;letter-spacing:0;word-spacing:0;font-variant-ligatures:normal;`;
+    const thStyle = (i) => `background:${headBg};color:#ffffff;font-weight:700;text-align:left;padding:${padY + 1}px ${padX}px;vertical-align:middle;word-break:break-word;overflow-wrap:anywhere;border:0;`;
+    const theadHtml = `<thead><tr>${head.map((h, i) => `<th style="${thStyle(i)}">${escapeHtml(h)}</th>`).join("")}</tr></thead>`;
+
+    const buildRowHtml = (row, rowIdx) => {
+      const bg = rowIdx % 2 === 1 ? altBg : "#ffffff";
+      const cells = row.map((val, colIdx) => {
+        const extra = buildPdfCellStyle(onCell, "body", rowIdx, colIdx);
+        return `<td style="background:${bg};color:#1e293b;padding:${padY}px ${padX}px;vertical-align:top;word-break:break-word;overflow-wrap:anywhere;border-bottom:1px solid #eef2f5;${extra}">${escapeHtml(val)}</td>`;
+      }).join("");
+      return `<tr>${cells}</tr>`;
+    };
+
+    const tfootHtml = foot && foot.length
+      ? `<tfoot><tr>${foot.map((val) => `<td style="background:${footBg};color:#141414;font-weight:700;padding:${padY + 1}px ${padX}px;vertical-align:middle;word-break:break-word;overflow-wrap:anywhere;border:0;">${escapeHtml(val)}</td>`).join("")}</tr></tfoot>`
+      : "";
+
+    const summaryHtml = summary && summary.length
+      ? `<div style="display:flex;gap:36px;flex-wrap:wrap;margin:14px 0 12px 0;font-family:${PDF_FONT_STACK};letter-spacing:0;word-spacing:0;">${
+          summary.map(([k, v]) =>
+            `<div style="min-width:140px;"><div style="font-size:11.5px;color:#6e6e6e;line-height:1.35;">${escapeHtml(k)}</div><div style="font-size:13.5px;font-weight:700;color:#141414;margin-top:2px;line-height:1.35;">${escapeHtml(v)}</div></div>`
+          ).join("")
+        }</div>`
+      : "";
+
+    const headerHtml = `<div style="font-family:${PDF_FONT_STACK};letter-spacing:0;word-spacing:0;">
+      <div style="font-size:21px;font-weight:700;color:#141414;line-height:1.35;">${escapeHtml(title)}</div>
+      <div style="font-size:11.5px;color:#787878;margin-top:3px;line-height:1.4;">${escapeHtml(subtitle)}</div>
+      ${summaryHtml}
+    </div>`;
+
+    const host = document.createElement("div");
+    host.style.cssText = `position:fixed;left:-12000px;top:0;width:${pageWPx}px;background:#ffffff;z-index:-1;pointer-events:none;font-family:${PDF_FONT_STACK};letter-spacing:0;word-spacing:0;`;
+    document.body.appendChild(host);
+
+    const canvases = [];
+    try {
+      // Measure header, thead, tfoot, and each row height in the real DOM
+      host.innerHTML = `<div id="__pdfHdr" style="padding:${marginTop}px ${marginX}px 8px ${marginX}px;">${headerHtml}</div>
+        <div style="padding:0 ${marginX}px;"><table style="${baseTableStyle}">${colgroupHtml}${theadHtml}<tbody>${body.map(buildRowHtml).join("")}</tbody>${tfootHtml}</table></div>`;
+
+      const hdrEl = host.querySelector("#__pdfHdr");
+      const probeTable = host.querySelector("table");
+      const headerH = hdrEl ? hdrEl.getBoundingClientRect().height : marginTop;
+      const theadEl = probeTable.querySelector("thead");
+      const tfootEl = probeTable.querySelector("tfoot");
+      const theadH = theadEl ? theadEl.getBoundingClientRect().height : 32;
+      const tfootH = tfootEl ? tfootEl.getBoundingClientRect().height : 0;
+      const rowEls = Array.from(probeTable.querySelectorAll("tbody > tr"));
+      const rowHeights = rowEls.map((tr) => tr.getBoundingClientRect().height);
+
+      // Partition rows across pages so no row gets sliced across page boundaries
+      const pageBuckets = [];
+      let idx = 0;
+      if (body.length === 0) {
+        pageBuckets.push([]);
+      } else {
+        while (idx < body.length) {
+          const isFirst = pageBuckets.length === 0;
+          const topUsed = isFirst ? headerH : marginTop;
+          const avail = Math.max(120, pageHPx - topUsed - marginBottom - theadH);
+          const bucket = [];
+          let used = 0;
+          while (idx < body.length) {
+            const rh = rowHeights[idx] || 28;
+            const isLastRemaining = idx === body.length - 1;
+            const needFoot = isLastRemaining ? tfootH : 0;
+            if (bucket.length > 0 && used + rh + needFoot > avail) break;
+            bucket.push(idx);
+            used += rh;
+            idx++;
+          }
+          pageBuckets.push(bucket);
+        }
+      }
+
+      // If the very last bucket overflows when adding tfoot, push a tiny trailing page for the foot only if needed
+      for (let pIdx = 0; pIdx < pageBuckets.length; pIdx++) {
+        const isFirst = pIdx === 0;
+        const isLast = pIdx === pageBuckets.length - 1;
+        const bucket = pageBuckets[pIdx];
+        const topHtml = isFirst
+          ? `<div style="padding:${marginTop}px ${marginX}px 8px ${marginX}px;">${headerHtml}</div>`
+          : `<div style="height:${marginTop}px;"></div>`;
+        const rowsHtml = bucket.map((ri) => buildRowHtml(body[ri], ri)).join("");
+        const pageDiv = document.createElement("div");
+        pageDiv.style.cssText = `width:${pageWPx}px;height:${pageHPx}px;background:#ffffff;position:relative;box-sizing:border-box;overflow:hidden;font-family:${PDF_FONT_STACK};letter-spacing:0;word-spacing:0;`;
+        pageDiv.innerHTML = `${topHtml}<div style="padding:0 ${marginX}px;"><table style="${baseTableStyle}">${colgroupHtml}${theadHtml}<tbody>${rowsHtml}</tbody>${isLast ? tfootHtml : ""}</table></div>`;
+        host.innerHTML = "";
+        host.appendChild(pageDiv);
+
+        const canvas = await window.html2canvas(pageDiv, {
+          scale: 2,
+          backgroundColor: "#ffffff",
+          useCORS: true,
+          logging: false,
+          width: pageWPx,
+          height: pageHPx,
+          windowWidth: pageWPx
+        });
+        canvases.push({ canvas, pageWMm, pageHMm });
+      }
+    } finally {
+      host.remove();
+    }
+    return canvases;
+  }
+
+  function savePdfCanvases(pages, filename, showTotalPages) {
+    const { jsPDF } = window.jspdf;
+    const first = pages[0];
+    const doc = new jsPDF({
+      orientation: first.pageWMm > first.pageHMm ? "landscape" : "portrait",
+      unit: "mm",
+      format: "a4"
+    });
+    const total = pages.length;
+    pages.forEach((pg, i) => {
+      if (i > 0) doc.addPage("a4", pg.pageWMm > pg.pageHMm ? "landscape" : "portrait");
+      const imgData = pg.canvas.toDataURL("image/png");
+      doc.addImage(imgData, "PNG", 0, 0, pg.pageWMm, pg.pageHMm, undefined, "FAST");
+      doc.setFontSize(8);
+      doc.setTextColor(150);
+      doc.text(showTotalPages ? `Page ${i + 1} of ${total}` : `Page ${i + 1}`, 14, pg.pageHMm - 8);
+    });
+    doc.save(filename);
+  }
+
+  async function makeReportPdf({ title, range, head, body, foot, color, footColor, filename, summary, onCell, landscape, columnStyles }) {
     if (typeof window.jspdf === "undefined") { showToast("PDF library load nathi thayi", "error"); return; }
+    if (_pdfBusy) return;
+    const company = state.settings.companyName || "PayFlow";
+    const fullTitle = `${company} — ${title}`;
+    const subtitle = `${range.label}  •  ${body.length} ${body.length === 1 ? "record" : "records"}  •  Generated ${new Date().toLocaleString("en-IN")}`;
+
+    if (typeof window.html2canvas !== "undefined") {
+      _pdfBusy = true;
+      showToast("PDF taiyar thai rahi che…", "info");
+      try {
+        const sample = [fullTitle, subtitle, ...head, ...body.slice(0, 40).flat()].join(" ");
+        await ensureGujaratiPdfFonts(sample);
+        const pages = await renderPdfSectionPages({
+          title: fullTitle,
+          subtitle,
+          summary,
+          head,
+          body,
+          foot,
+          color,
+          footColor,
+          alternateColor: [248, 250, 250],
+          onCell,
+          columnStyles,
+          landscape: !!landscape,
+          fontSizePx: 11.5,
+          cellPadY: 7,
+          cellPadX: 8
+        });
+        savePdfCanvases(pages, filename, pages.length > 1);
+        showToast("PDF downloaded", "success");
+        return;
+      } catch (err) {
+        console.error("Gujarati PDF render failed, falling back to jsPDF:", err);
+      } finally {
+        _pdfBusy = false;
+      }
+    }
+
+    // Fallback when html2canvas is unavailable
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF(landscape ? { orientation: "landscape" } : undefined);
-    const company = state.settings.companyName || "PayFlow";
     doc.setFontSize(16);
     doc.setTextColor(20);
-    doc.text(`${company} — ${title}`, 14, 16);
+    doc.text(fullTitle, 14, 16);
     doc.setFontSize(9);
     doc.setTextColor(120);
-    doc.text(`${range.label}  •  ${body.length} ${body.length === 1 ? "record" : "records"}  •  Generated ${new Date().toLocaleString("en-IN")}`, 14, 22);
+    doc.text(subtitle, 14, 22);
     doc.setTextColor(20);
 
     let y = 28;
@@ -2318,6 +2564,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       alternateRowStyles: { fillColor: [248, 250, 250] },
       columnStyles: columnStyles || {},
       margin: { left: 14, right: 14 },
+      showFoot: "lastPage",
       didParseCell: onCell,
       didDrawPage: () => {
         doc.setFontSize(8);
@@ -2443,32 +2690,12 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       window.location.href = "/api/export/expenses-csv";
     });
 
-    $("#exportPdfBtn").addEventListener("click", () => {
+    $("#exportPdfBtn").addEventListener("click", async () => {
       if (typeof window.jspdf === "undefined") { showToast("PDF library not loaded", "error"); return; }
-      const { jsPDF } = window.jspdf;
-      const doc = new jsPDF();
+      if (_pdfBusy) return;
 
-      // jsPDF's built-in fonts (Helvetica) don't include the ₹ glyph, so it
-      // renders as a broken/garbled character. Use a plain "Rs." prefix in
-      // PDFs specifically so every amount is fully readable.
       const pdfMoney = (n) => "Rs. " + (Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
-
       const companyName = state.settings.companyName || "PayFlow";
-      const addFooter = () => {
-        const pageCount = doc.internal.getNumberOfPages();
-        doc.setFontSize(8);
-        doc.setTextColor(150);
-        doc.text(`Page ${doc.internal.getCurrentPageInfo().pageNumber} of ${pageCount}`, 14, doc.internal.pageSize.height - 8);
-      };
-
-      // ---- Page 1: Payments -------------------------------------------------
-      doc.setFontSize(16);
-      doc.setTextColor(20);
-      doc.text(`${companyName} — Payments Summary`, 14, 16);
-      doc.setFontSize(9);
-      doc.setTextColor(120);
-      doc.text(`Generated on ${new Date().toLocaleString("en-IN")} • ${state.payments.length} records`, 14, 22);
-      doc.setTextColor(20);
 
       const paymentBody = state.payments.map((p) => [
         p.clientName || "—",
@@ -2487,6 +2714,101 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         return acc;
       }, { total: 0, paid: 0, pending: 0 });
 
+      const expenseBody = state.expenses
+        .slice()
+        .sort((a, b) => new Date(b.date) - new Date(a.date))
+        .map((e) => [fmtDate(e.date), e.category || "—", pdfMoney(e.amount), e.notes || "—"]);
+      const expenseTotal = state.expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+
+      const profitRows = buildMonthlyProfitSummary();
+      const profitBody = profitRows.map((r) => [r.label, pdfMoney(r.income), pdfMoney(r.expenses), pdfMoney(r.profit)]);
+
+      if (typeof window.html2canvas !== "undefined") {
+        _pdfBusy = true;
+        showToast("PDF taiyar thai rahi che…", "info");
+        try {
+          const sample = [companyName, ...paymentBody.slice(0, 30).flat(), ...expenseBody.slice(0, 30).flat()].join(" ");
+          await ensureGujaratiPdfFonts(sample);
+          const pPages = await renderPdfSectionPages({
+            title: `${companyName} — Payments Summary`,
+            subtitle: `Generated on ${new Date().toLocaleString("en-IN")} • ${state.payments.length} records`,
+            head: ["Client", "Business", "Category", "Total", "Paid", "Pending", "Status", "Date"],
+            body: paymentBody,
+            foot: ["", "", "Totals", pdfMoney(paymentTotals.total), pdfMoney(paymentTotals.paid), pdfMoney(paymentTotals.pending), "", ""],
+            color: [18, 117, 108],
+            footColor: [230, 240, 239],
+            alternateColor: [247, 250, 250],
+            columnStyles: {
+              0: { cellWidth: 26 }, 1: { cellWidth: 26 }, 2: { cellWidth: 18 },
+              3: { cellWidth: 20 }, 4: { cellWidth: 20 }, 5: { cellWidth: 20 },
+              6: { cellWidth: 16 }, 7: { cellWidth: 20 }
+            },
+            landscape: false,
+            fontSizePx: 10.5,
+            cellPadY: 6.5,
+            cellPadX: 6
+          });
+          const ePages = await renderPdfSectionPages({
+            title: `${companyName} — Expenses Summary`,
+            subtitle: `${state.expenses.length} records`,
+            head: ["Date", "Category", "Amount", "Notes"],
+            body: expenseBody,
+            foot: ["", "Total", pdfMoney(expenseTotal), ""],
+            color: [200, 70, 80],
+            footColor: [250, 232, 233],
+            alternateColor: [250, 248, 248],
+            landscape: false,
+            fontSizePx: 11,
+            cellPadY: 6.5,
+            cellPadX: 8
+          });
+          const prPages = await renderPdfSectionPages({
+            title: `${companyName} — Monthly Profit`,
+            subtitle: "Income minus Expenses, by month",
+            head: ["Month", "Income", "Expenses", "Profit"],
+            body: profitBody,
+            color: [18, 117, 108],
+            alternateColor: [247, 250, 250],
+            landscape: false,
+            fontSizePx: 11.5,
+            cellPadY: 8,
+            cellPadX: 9,
+            onCell: (hookData) => {
+              if (hookData.section === "body" && hookData.column.index === 3) {
+                const profit = profitRows[hookData.row.index]?.profit ?? 0;
+                hookData.cell.styles.textColor = profit >= 0 ? [20, 140, 100] : [200, 60, 60];
+                hookData.cell.styles.fontStyle = "bold";
+              }
+            }
+          });
+          savePdfCanvases([...pPages, ...ePages, ...prPages], `payflow-export-${Date.now()}.pdf`, true);
+          showToast("PDF downloaded", "success");
+          return;
+        } catch (err) {
+          console.error("Gujarati export PDF failed, falling back to jsPDF:", err);
+        } finally {
+          _pdfBusy = false;
+        }
+      }
+
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      const addFooter = () => {
+        const pageCount = doc.internal.getNumberOfPages();
+        doc.setFontSize(8);
+        doc.setTextColor(150);
+        doc.text(`Page ${doc.internal.getCurrentPageInfo().pageNumber} of ${pageCount}`, 14, doc.internal.pageSize.height - 8);
+      };
+
+      // ---- Page 1: Payments -------------------------------------------------
+      doc.setFontSize(16);
+      doc.setTextColor(20);
+      doc.text(`${companyName} — Payments Summary`, 14, 16);
+      doc.setFontSize(9);
+      doc.setTextColor(120);
+      doc.text(`Generated on ${new Date().toLocaleString("en-IN")} • ${state.payments.length} records`, 14, 22);
+      doc.setTextColor(20);
+
       doc.autoTable({
         head: [["Client", "Business", "Category", "Total", "Paid", "Pending", "Status", "Date"]],
         body: paymentBody,
@@ -2502,6 +2824,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
           6: { cellWidth: 16 }, 7: { cellWidth: 20 }
         },
         margin: { left: 14, right: 14 },
+        showFoot: "lastPage",
         didDrawPage: addFooter
       });
 
@@ -2515,12 +2838,6 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       doc.text(`${state.expenses.length} records`, 14, 22);
       doc.setTextColor(20);
 
-      const expenseBody = state.expenses
-        .slice()
-        .sort((a, b) => new Date(b.date) - new Date(a.date))
-        .map((e) => [fmtDate(e.date), e.category || "—", pdfMoney(e.amount), e.notes || "—"]);
-      const expenseTotal = state.expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-
       doc.autoTable({
         head: [["Date", "Category", "Amount", "Notes"]],
         body: expenseBody,
@@ -2531,6 +2848,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         footStyles: { fillColor: [250, 232, 233], textColor: 20, fontStyle: "bold" },
         alternateRowStyles: { fillColor: [250, 248, 248] },
         margin: { left: 14, right: 14 },
+        showFoot: "lastPage",
         didDrawPage: addFooter
       });
 
@@ -2543,9 +2861,6 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       doc.setTextColor(120);
       doc.text(`Income minus Expenses, by month`, 14, 22);
       doc.setTextColor(20);
-
-      const profitRows = buildMonthlyProfitSummary();
-      const profitBody = profitRows.map((r) => [r.label, pdfMoney(r.income), pdfMoney(r.expenses), pdfMoney(r.profit)]);
 
       doc.autoTable({
         head: [["Month", "Income", "Expenses", "Profit"]],

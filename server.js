@@ -3862,25 +3862,25 @@ app.get("/api/reports/top-clients", async (req, res) => {
 app.get("/api/export/csv", async (req, res) => {
   const data = await loadData();
   const csv = paymentsToCsv(data.payments);
-  res.setHeader("Content-Type", "text/csv");
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="payments-export-${Date.now()}.csv"`);
-  res.send(csv);
+  res.send("\uFEFF" + csv);
 });
 
 app.get("/api/export/expenses-csv", async (req, res) => {
   const data = await loadData();
   const csv = expensesToCsv(data.expenses);
-  res.setHeader("Content-Type", "text/csv");
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="expenses-export-${Date.now()}.csv"`);
-  res.send(csv);
+  res.send("\uFEFF" + csv);
 });
 
 app.get("/api/export/leads-csv", async (req, res) => {
   const data = await loadData();
   const csv = leadsToCsv(data.leads);
-  res.setHeader("Content-Type", "text/csv");
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="leads-export-${Date.now()}.csv"`);
-  res.send(csv);
+  res.send("\uFEFF" + csv);
 });
 
 /* ---------------------------------------------------------------------- */
