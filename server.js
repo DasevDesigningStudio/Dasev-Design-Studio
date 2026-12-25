@@ -16,11 +16,14 @@ const { mountFinanceRoutes } = require("./modules/finance-routes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const IS_VERCEL = !!process.env.VERCEL;
 
 app.use(express.json({ limit: "25mb" }));
 
 // Zero-dependency gzip compression for JSON/text API & HTML responses (>= 1 KB)
+// On Vercel, edge CDN handles Brotli/Gzip automatically.
 app.use((req, res, next) => {
+  if (IS_VERCEL) return next();
   const accept = String(req.headers["accept-encoding"] || "");
   if (!accept.includes("gzip") || /^\/api\/files\//.test(req.path)) return next();
   const origSend = res.send.bind(res);
@@ -105,6 +108,21 @@ app.use((req, res, next) => {
   if (!ok) return res.status(403).json({ error: "Blocked: cross-site request." });
   next();
 });
+
+// On Vercel serverless, wait for DB initialization on cold start instead of
+// returning 503 while a background timer runs.
+if (IS_VERCEL) {
+  app.use(async (req, res, next) => {
+    if (/\.(css|js|png|jpg|jpeg|svg|ico|webp|woff2?)$/i.test(req.path)) return next();
+    try {
+      await ensureDbReady();
+    } catch (err) {
+      dbLastError = err.message;
+      console.error("Vercel DB init failed:", err.message);
+    }
+    next();
+  });
+}
 
 
 const APP_PASSWORD = process.env.APP_PASSWORD || "";
@@ -669,7 +687,7 @@ const LOCAL_DB = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL |
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: LOCAL_DB ? false : { rejectUnauthorized: false },
-  max: 15,
+  max: IS_VERCEL ? 5 : 15,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
   keepAlive: true
@@ -4785,32 +4803,35 @@ mountFinanceRoutes(app, {
 /* Start server                                                           */
 /* ---------------------------------------------------------------------- */
 
-// Bind the HTTP port immediately, regardless of database state. This is
-// what lets Render's port scanner see the service as "up" even while the
-// database is unreachable, instead of the whole process exiting and
-// looping (the old behavior).
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Payment Manager running on http://localhost:${PORT}`);
-});
-
-// Connect to the database in the background, retrying with backoff instead
-// of killing the process on failure. dbReady gates every /api/* route via
-// the middleware below, so requests get a clean 503 (not a hang or crash)
-// until the connection succeeds.
 let dbReady = false;
 let dbLastError = null;
+let dbInitPromise = null;
+
+function ensureDbReady() {
+  if (dbReady) return Promise.resolve();
+  if (!dbInitPromise) {
+    dbInitPromise = initDb()
+      .then(() => {
+        dbReady = true;
+        dbLastError = null;
+        console.log("Database connected.");
+      })
+      .catch((err) => {
+        dbReady = false;
+        dbLastError = err.message;
+        dbInitPromise = null;
+        throw err;
+      });
+  }
+  return dbInitPromise;
+}
 
 function connectDb(attempt = 1) {
-  initDb()
+  ensureDbReady()
     .then(() => {
-      dbReady = true;
-      dbLastError = null;
-      console.log("Database connected.");
       startBackupScheduler();
     })
     .catch((err) => {
-      dbReady = false;
-      dbLastError = err.message;
       const delay = Math.min(30000, attempt * 3000);
       console.error(
         `Database connection failed (attempt ${attempt}): ${err.message} — retrying in ${delay / 1000}s`
@@ -4819,16 +4840,22 @@ function connectDb(attempt = 1) {
     });
 }
 
-// Log which host/user we're trying to reach (never the password) so a
-// wrong pooler region or malformed DATABASE_URL is obvious in the logs.
-try {
-  const u = new URL(process.env.DATABASE_URL || "");
-  console.log(`DB target -> host=${u.hostname} port=${u.port} user=${u.username}`);
-} catch {
-  console.error("DATABASE_URL is missing or not a valid connection string.");
+// Bind the HTTP port immediately when running as a normal Node server
+// (local or Render/VPS). On Vercel serverless, export the Express app instead.
+if (!IS_VERCEL && require.main === module) {
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Payment Manager running on http://localhost:${PORT}`);
+  });
+  try {
+    const u = new URL(process.env.DATABASE_URL || "");
+    console.log(`DB target -> host=${u.hostname} port=${u.port} user=${u.username}`);
+  } catch {
+    console.error("DATABASE_URL is missing or not a valid connection string.");
+  }
+  connectDb();
 }
 
-connectDb();
+module.exports = app;
 
 // Safety net: in newer Node versions an unhandled promise rejection
 // terminates the process. Several routes above don't wrap loadData()/
