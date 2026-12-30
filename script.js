@@ -3103,25 +3103,26 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
 
     let rows = (payments || []).filter((p) => inRange(p.date, range));
     if (mode === "pending") {
-      rows = rows.filter((p) => (Number(p.pendingAmount) || 0) > 0).sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"));
+      rows = rows.filter((p) => (Number(p.pendingAmount) || 0) > 0).sort((a, b) => String(a.date || "9999").localeCompare(String(b.date || "9999")));
       if (!rows.length) { showToast("Selected clients mate koi pending payment nathi", "error"); return; }
       const overdue = rows.filter((p) => p.dueDate && p.dueDate < today);
       const pendingCol = isMulti ? 6 : 5;
-      const dueCol = isMulti ? 7 : 6;
       makeReportPdf({
         title: `Pending Statement — ${labelName}`,
         range,
         landscape: true,
-        columnStyles: isMulti ? { 3: { cellWidth: 64 } } : { 2: { cellWidth: 72 } },
+        columnStyles: isMulti
+          ? { 0: { cellWidth: 26, noWrap: true }, 1: { cellWidth: 44, noWrap: true }, 2: { cellWidth: 22, noWrap: true }, 3: { cellWidth: 105 }, 4: { cellWidth: 24, noWrap: true }, 5: { cellWidth: 24, noWrap: true }, 6: { cellWidth: 24, noWrap: true } }
+          : { 0: { cellWidth: 28, noWrap: true }, 1: { cellWidth: 26, noWrap: true }, 2: { cellWidth: 131 }, 3: { cellWidth: 28, noWrap: true }, 4: { cellWidth: 28, noWrap: true }, 5: { cellWidth: 28, noWrap: true } },
         head: isMulti
-          ? ["Date", "Client", "Category", "Work Details", "Total", "Paid", "Pending", "Due Date"]
-          : ["Date", "Category", "Work Details", "Total", "Paid", "Pending", "Due Date"],
+          ? ["Date", "Client", "Category", "Work Details", "Total", "Paid", "Pending"]
+          : ["Date", "Category", "Work Details", "Total", "Paid", "Pending"],
         body: rows.map((p) => isMulti
-          ? [fmtDate(p.date), p.clientName || "—", p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), pdfMoney(p.pendingAmount), p.dueDate ? fmtDate(p.dueDate) : "—"]
-          : [fmtDate(p.date), p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), pdfMoney(p.pendingAmount), p.dueDate ? fmtDate(p.dueDate) : "—"]),
+          ? [fmtDate(p.date), p.clientName || "—", p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), pdfMoney(p.pendingAmount)]
+          : [fmtDate(p.date), p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), pdfMoney(p.pendingAmount)]),
         foot: isMulti
-          ? ["", "", "", "Total", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), pdfMoney(sum(rows, (p) => p.pendingAmount)), ""]
-          : ["", "", "Total", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), pdfMoney(sum(rows, (p) => p.pendingAmount)), ""],
+          ? ["", "", "", "Total", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), pdfMoney(sum(rows, (p) => p.pendingAmount))]
+          : ["", "", "Total", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), pdfMoney(sum(rows, (p) => p.pendingAmount))],
         color: [221, 154, 46],
         footColor: [253, 243, 226],
         summary: [[isMulti ? "Clients" : "Client", labelName], ["Total Pending", pdfMoney(sum(rows, (p) => p.pendingAmount))], ["Overdue", `${overdue.length} (${pdfMoney(sum(overdue, (p) => p.pendingAmount))})`]],
@@ -3129,7 +3130,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         onCell: (hd) => {
           if (hd.section !== "body") return;
           const p = rows[hd.row.index];
-          if (p && p.dueDate && p.dueDate < today && (hd.column.index === pendingCol || hd.column.index === dueCol)) {
+          if (p && p.dueDate && p.dueDate < today && hd.column.index === pendingCol) {
             hd.cell.styles.textColor = [200, 60, 60];
             hd.cell.styles.fontStyle = "bold";
           }
@@ -3642,7 +3643,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       const today = isoLocal(new Date());
       const rows = state.payments
         .filter((p) => (Number(p.pendingAmount) || 0) > 0 && (!range.to || String(p.date || "").slice(0, 10) <= range.to))
-        .sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"));
+        .sort((a, b) => String(a.date || "9999").localeCompare(String(b.date || "9999")));
       if (!rows.length) { showToast("Aa period ma koi pending payment nathi", "error"); return; }
       const overdue = rows.filter((p) => p.dueDate && p.dueDate < today);
       makeReportPdf({
@@ -3658,8 +3659,8 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
           6: { cellWidth: 22, noWrap: true },
           7: { cellWidth: 26, noWrap: true }
         },
-        head: ["Client", "Mobile", "Category", "Work Details", "Total", "Paid", "Pending", "Due Date"],
-        body: rows.map((p) => [p.clientName || "—", p.mobile || "—", p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), pdfMoney(p.pendingAmount), p.dueDate ? fmtDate(p.dueDate) : "—"]),
+        head: ["Client", "Mobile", "Category", "Work Details", "Total", "Paid", "Pending", "Date"],
+        body: rows.map((p) => [p.clientName || "—", p.mobile || "—", p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), pdfMoney(p.pendingAmount), p.date ? fmtDate(p.date) : "—"]),
         foot: ["", "", "", "Total", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), pdfMoney(sum(rows, (p) => p.pendingAmount)), ""],
         color: [221, 154, 46], footColor: [253, 243, 226],
         summary: [["Total Pending", pdfMoney(sum(rows, (p) => p.pendingAmount))], ["Entries", String(rows.length)], ["Overdue", `${overdue.length} (${pdfMoney(sum(overdue, (p) => p.pendingAmount))})`]],
@@ -3667,7 +3668,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         onCell: (hd) => {
           if (hd.section !== "body") return;
           const p = rows[hd.row.index];
-          if (p && p.dueDate && p.dueDate < today && (hd.column.index === 7 || hd.column.index === 6)) {
+          if (p && p.dueDate && p.dueDate < today && hd.column.index === 6) {
             hd.cell.styles.textColor = [200, 60, 60];
             hd.cell.styles.fontStyle = "bold";
           }
