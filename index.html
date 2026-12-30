@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
 <!-- Styles -->
-<link rel="stylesheet" href="style.css?v=38" />
+<link rel="stylesheet" href="style.css?v=39" />
 </head>
 <body>
 
@@ -1730,6 +1730,24 @@
           <label>Due Date</label>
           <input type="date" id="fDueDate" />
         </div>
+        <div class="form-group">
+          <label>Paid Date <small style="color:var(--text-muted);font-weight:400;">(Receive thayeli date)</small></label>
+          <input type="date" id="fPaidDate" />
+        </div>
+        <div class="form-group full" id="fPaymentHistorySection" hidden>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+            <label style="margin:0;">Payment History (Received Info)</label>
+            <button type="button" class="btn btn-outline btn-sm" id="fAddInstallmentBtn"><i class="fa-solid fa-plus"></i> Add Received Payment</button>
+          </div>
+          <div class="table-scroll" style="border:1px solid var(--border);border-radius:10px;">
+            <table class="data-table" style="font-size:12.5px;">
+              <thead>
+                <tr><th>Paid Date</th><th>Amount</th><th>Mode</th><th>Note</th><th style="width:42px;"></th></tr>
+              </thead>
+              <tbody id="fPaymentHistoryBody"></tbody>
+            </table>
+          </div>
+        </div>
         <div class="form-group full">
           <label>Notes</label>
           <textarea id="fNotes" rows="2" placeholder="Optional notes…"></textarea>
@@ -1738,6 +1756,60 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" id="cancelPaymentBtn">Cancel</button>
         <button type="submit" class="btn btn-primary" id="savePaymentBtn"><i class="fa-solid fa-check"></i> Save Payment</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Quick Collect / Update Payment Status Modal -->
+<div class="modal-overlay" id="collectPaymentOverlay" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="cpTitle">Update Payment</h2>
+      <button class="icon-btn" id="closeCollectModal"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="collectPaymentForm" class="modal-body">
+      <input type="hidden" id="cpPaymentId" />
+      <input type="hidden" id="cpTargetStatus" />
+      <div id="cpClientMeta" class="cp-client-meta"></div>
+      <div class="cp-summary">
+        <div class="cp-stat"><span>Total</span><b id="cpTotal">₹0</b></div>
+        <div class="cp-stat"><span>Paid</span><b id="cpAlreadyPaid" class="cp-green">₹0</b></div>
+        <div class="cp-stat"><span>Baki (Pending)</span><b id="cpRemaining" class="cp-red">₹0</b></div>
+      </div>
+      <div class="cp-mode-pills">
+        <button type="button" class="cp-pill" data-cp-status="Partial">Partial</button>
+        <button type="button" class="cp-pill" data-cp-status="Paid">Paid (Full)</button>
+      </div>
+      <div class="form-grid" style="margin-top:14px;">
+        <div class="form-group">
+          <label id="cpAmountLabel">Received Amount (₹) *</label>
+          <input type="number" id="cpAmount" min="0.01" step="0.01" required />
+          <small id="cpAfterHint" class="cp-after-hint"></small>
+        </div>
+        <div class="form-group">
+          <label>Paid Date *</label>
+          <input type="date" id="cpDate" required />
+        </div>
+        <div class="form-group">
+          <label>Payment Mode</label>
+          <select id="cpMode">
+            <option value="UPI">UPI</option>
+            <option value="Cash">Cash</option>
+            <option value="Bank Transfer">Bank Transfer</option>
+            <option value="Cheque">Cheque</option>
+            <option value="Card">Card</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Note (Optional)</label>
+          <input type="text" id="cpNote" placeholder="e.g. GPay / PhonePe ref" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="cancelCollectBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="saveCollectBtn"><i class="fa-solid fa-check"></i> Save Payment</button>
       </div>
     </form>
   </div>
@@ -2841,7 +2913,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.1/jspdf.plugin.autotable.min.js"></script>
-<script src="script.js?v=36"></script>
+<script src="script.js?v=37"></script>
 <script src="my-finance.js?v=5"></script>
 <script src="mobile-app.js?v=2"></script>
 </body>

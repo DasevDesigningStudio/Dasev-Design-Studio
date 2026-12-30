@@ -1,5 +1,5 @@
 /* =========================================================================
-   PayFlow — Payment Manager
+   PayFlow â€” Payment Manager
    Design tokens
    ========================================================================= */
 :root {
@@ -13,7 +13,7 @@
   --teal-300: #35c2b3;
   --teal-100: #e3f6f3;
 
-  /* Accent — swapped by Settings > Theme Color */
+  /* Accent â€” swapped by Settings > Theme Color */
   --accent: #12756c;
   --accent-dark: #0a2e2c;
   --accent-light: #e3f6f3;
@@ -71,7 +71,7 @@ body.dark-mode {
   --shadow-lg: 0 24px 56px -16px rgba(0, 0, 0, .55);
 }
 
-/* Theme color variants (accent only — sidebar always stays teal) */
+/* Theme color variants (accent only â€” sidebar always stays teal) */
 body[data-theme="orange"] { --accent: #ea6a1f; --accent-dark: #b6480f; --accent-light: #fdece0; }
 body[data-theme="violet"] { --accent: #7c6cf0; --accent-dark: #4c3fc4; --accent-light: #efecfe; }
 body[data-theme="blue"]   { --accent: #3b82f6; --accent-dark: #1d4ed8; --accent-light: #e9f1fe; }
@@ -485,6 +485,8 @@ input, select, textarea { font-family: inherit; }
 .badge.Partial { color: var(--warning); }
 .badge.Pending { color: var(--danger); }
 
+
+
 /* Lead status badges */
 .badge.New { color: var(--blue); }
 .badge.Contacted { color: var(--violet); }
@@ -498,7 +500,7 @@ input, select, textarea { font-family: inherit; }
 /* Lead source chip */
 .badge-source { background: var(--violet-bg); color: var(--violet); font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 8px; white-space: nowrap; }
 
-/* Follow-up date — highlight when due today / overdue */
+/* Follow-up date â€” highlight when due today / overdue */
 .followup-due { color: var(--warning); font-weight: 700; }
 .followup-overdue { color: var(--danger); font-weight: 700; }
 
@@ -849,7 +851,7 @@ select:focus { border-color: var(--accent); }
 }
 
 /* ============================================================================
-   OVERVIEW — computed analytics page (Box 3). Reuses the app's existing
+   OVERVIEW â€” computed analytics page (Box 3). Reuses the app's existing
    design tokens (--teal-*, --accent, --success, --warning, --danger,
    --violet, --blue, --radius-*, --shadow-*) so it matches the rest of the UI.
    ============================================================================ */
@@ -945,7 +947,7 @@ select:focus { border-color: var(--accent); }
 }
 
 /* ============================================================================
-   Client Detail Page — Overview / One-Time / Package tabs
+   Client Detail Page â€” Overview / One-Time / Package tabs
    ============================================================================ */
 
 .muted { color: var(--text-muted); font-size: 12.5px; }
@@ -959,6 +961,56 @@ select:focus { border-color: var(--accent); }
 .badge.Partial { color: var(--warning); }
 .badge.Paid { color: var(--success); }
 .badge.Pending { color: var(--danger); }
+
+/* Inline Payment Status Selector & Paid Date / Carry-Forward Tags */
+.pay-status-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.status-select {
+  appearance: none; -webkit-appearance: none;
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 4px 22px 4px 10px; font-size: 11px; font-weight: 700;
+  letter-spacing: 0.04em; text-transform: uppercase; cursor: pointer;
+  background-color: var(--bg-soft, #f4f6f7);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='%2364748b' d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 7px center;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+}
+.status-select:focus { outline: none; box-shadow: 0 0 0 2px rgba(18, 117, 108, 0.22); }
+.status-select.Paid { color: var(--success); border-color: rgba(20, 140, 100, 0.35); background-color: rgba(20, 140, 100, 0.09); }
+.status-select.Partial { color: var(--warning); border-color: rgba(221, 154, 46, 0.45); background-color: rgba(221, 154, 46, 0.11); }
+.status-select.Pending { color: var(--danger); border-color: rgba(200, 60, 60, 0.35); background-color: rgba(200, 60, 60, 0.08); }
+.pay-quick-add {
+  border: 1px dashed rgba(221, 154, 46, 0.65); background: rgba(221, 154, 46, 0.08);
+  color: var(--warning); border-radius: 6px; padding: 2px 7px; font-size: 10.5px; font-weight: 700;
+  cursor: pointer; display: inline-flex; align-items: center; gap: 3px;
+}
+.pay-quick-add:hover { background: rgba(221, 154, 46, 0.18); }
+.pay-date-cell { display: flex; flex-direction: column; gap: 2px; line-height: 1.3; }
+.pay-date-sub { font-size: 10.5px; font-weight: 600; color: var(--success); white-space: nowrap; }
+.carry-badge {
+  display: inline-block; width: fit-content; font-size: 10px; font-weight: 700;
+  color: var(--warning); background: rgba(221, 154, 46, 0.13);
+  border: 1px solid rgba(221, 154, 46, 0.32); border-radius: 5px; padding: 1px 5px; white-space: nowrap;
+}
+.cp-client-meta { font-size: 13px; color: var(--text-muted); margin-bottom: 12px; }
+.cp-client-meta b { color: var(--text); }
+.cp-summary {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  padding: 10px; border-radius: 12px; background: var(--bg-soft, rgba(18,117,108,0.05));
+  border: 1px solid var(--border); margin-bottom: 14px;
+}
+.cp-stat { display: flex; flex-direction: column; gap: 2px; text-align: center; }
+.cp-stat span { font-size: 11px; color: var(--text-muted); }
+.cp-stat b { font-size: 15px; font-weight: 700; }
+.cp-green { color: var(--success); }
+.cp-red { color: var(--danger); }
+.cp-mode-pills { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cp-pill {
+  border: 1px solid var(--border); background: transparent; color: var(--text);
+  border-radius: 10px; padding: 9px 12px; font-weight: 700; font-size: 13px; cursor: pointer;
+}
+.cp-pill.active[data-cp-status="Partial"] { border-color: var(--warning); background: rgba(221,154,46,0.14); color: var(--warning); }
+.cp-pill.active[data-cp-status="Paid"] { border-color: var(--success); background: rgba(20,140,100,0.14); color: var(--success); }
+.cp-after-hint { display: block; margin-top: 4px; font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
 
 /* Tabs inside the Client Detail drawer */
 .client-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 4px 0 18px; }
@@ -1090,7 +1142,7 @@ select:focus { border-color: var(--accent); }
 .user-meta strong { font-size: 12.5px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .user-meta span { font-size: 11px; color: var(--teal-300); }
 
-/* ---- Agency Calendar (Google Calendar × AgencyOS UI) ---- */
+/* ---- Agency Calendar (Google Calendar Ã— AgencyOS UI) ---- */
 .gcal-view-header { margin-bottom: 16px; align-items: center; }
 .gcal-shell { display: flex; flex-direction: column; gap: 16px; }
 .gcal-topbar {
@@ -1415,7 +1467,7 @@ body.dark-mode .dash-month-select.is-current { color: var(--text); }
 body.dark-mode .tab-btn.active,
 body.dark-mode .chip:hover { color: var(--accent); }
 /* =========================================================================
-   Packages → Design & Reel
+   Packages â†’ Design & Reel
    ========================================================================= */
 .pk-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 .pk-table td { vertical-align: top; }
@@ -1569,7 +1621,7 @@ input[type="date"]:focus, select:focus { border-color: var(--accent); }
 .cs-opt[hidden] { display: none; }
 .cs-opt.hl, .cs-opt:hover { background: var(--accent-light); color: var(--accent-dark); }
 .cs-opt.sel { font-weight: 700; color: var(--accent); }
-.cs-opt.sel::after { content: "✓"; font-weight: 800; }
+.cs-opt.sel::after { content: "âœ“"; font-weight: 800; }
 .cs-opt.dis { opacity: .4; cursor: not-allowed; }
 .cs-group { padding: 8px 12px 4px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
 body.dark-mode .cs-opt.hl, body.dark-mode .cs-opt:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
@@ -1702,7 +1754,7 @@ body.no-money .cl-money { display: none; }/* Work module */
 @media (max-width:700px) { .cp-toolbar { grid-template-columns:1fr; } .cp-detail-grid,.cp-detail-meta { grid-template-columns:1fr; } .cp-revision-form { grid-template-columns:1fr; } }
 
 
-/* Social Media Management workspace — keeps the new app shell, replaces only the module body. */
+/* Social Media Management workspace â€” keeps the new app shell, replaces only the module body. */
 #view-work.social-mode .work-tabs{display:none!important}
 #view-work.social-mode .work-panel{background:transparent;border:0;box-shadow:none;padding:0;overflow:visible}
 #view-work.social-mode .work-toolbar{display:none}
@@ -1738,7 +1790,7 @@ body.no-money .cl-money { display: none; }/* Work module */
 @media(max-width:900px){#view-work.social-mode .work-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.sm-empty-workspace,.sm-workspace{grid-template-columns:1fr}.sm-no-selection{min-height:260px}.sm-workspace-sidebar{order:2}.sm-workspace-main{order:1}.sm-client-list{max-height:300px}}
 @media(max-width:600px){#view-work.social-mode .work-summary-grid{grid-template-columns:1fr}.sm-package-toolbar{align-items:flex-start;flex-direction:column}.sm-month{width:100%}.sm-month input{width:100%;box-sizing:border-box}.sm-detail-head{flex-direction:column!important}.sm-head-actions{width:100%}.sm-head-actions button{flex:1}.sm-stat-row{grid-template-columns:repeat(2,1fr)}}
 
-/* DDSOS Social Media Management — final dashboard UI */
+/* DDSOS Social Media Management â€” final dashboard UI */
 #view-work.social-mode .page-head{margin-bottom:18px}
 #view-work.social-mode .page-head h1{font-size:30px;letter-spacing:-.5px}
 #view-work.social-mode .page-head p{font-size:14px}
@@ -1759,7 +1811,7 @@ body.no-money .cl-money { display: none; }/* Work module */
 @media(max-width:800px){#view-work.social-mode #workSummary{grid-template-columns:repeat(2,1fr)}.sm-package-layout{grid-template-columns:1fr}.sm-welcome-card{min-height:300px}.sm-detail-client-head{grid-template-columns:1fr}.sm-head-actions{justify-content:flex-start;flex-wrap:wrap}.sm-mini-grid{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:560px){#view-work.social-mode #workSummary{grid-template-columns:1fr}.sm-page-toolbar{align-items:flex-start;flex-direction:column}.sm-month-control{width:100%}.sm-month-control input{flex:1}.sm-mini-grid{grid-template-columns:repeat(2,1fr)}.sm-performance-mini{grid-template-columns:repeat(2,1fr)}}
 
-/* ---- Packages → Management ---- */
+/* ---- Packages â†’ Management ---- */
 .mp-plats { display: flex; flex-wrap: wrap; gap: 6px; }
 .mp-plat { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 7px; font-size: 12px; font-weight: 600; background: var(--card-alt); border: 1px solid var(--border); }
 .mp-plat i { color: var(--accent); }
@@ -1775,7 +1827,7 @@ body.no-money .cl-money { display: none; }/* Work module */
 .pk-st-scheduled { color: var(--blue, #3b82f6); background: color-mix(in srgb, var(--blue, #3b82f6) 14%, transparent); border-color: transparent; }
 .pk-st-paused { color: var(--warning); background: var(--warning-bg); border-color: transparent; }
 .pk-ad-res { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
-/* ===== 64 Festival Posts — pipeline board ===== */
+/* ===== 64 Festival Posts â€” pipeline board ===== */
 .fest-board{display:flex;gap:12px;overflow-x:auto;padding:14px;align-items:flex-start}
 .fest-col{flex:0 0 268px;background:var(--bg);border:1px solid var(--border);border-radius:14px;display:flex;flex-direction:column;max-height:calc(100vh - 330px);min-height:180px}
 .fest-col.lost{opacity:.8}
@@ -1948,7 +2000,7 @@ body { overflow-x: hidden; overflow-x: clip; max-width: 100%; }
 @media(max-width:560px){#taskForm .form-row{grid-template-columns:1fr 1fr}}
 
 
-/* ===== AgencyOS Task Module v2 — overview, month calendar and activity ===== */
+/* ===== AgencyOS Task Module v2 â€” overview, month calendar and activity ===== */
 .task-cols{display:block}
 .task-overview-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:14px 0 16px}
 .task-kpi{display:flex;align-items:center;gap:11px;min-width:0;padding:13px;border:1px solid var(--border);border-radius:13px;background:var(--card)}
@@ -2045,7 +2097,7 @@ body { overflow-x: hidden; overflow-x: clip; max-width: 100%; }
   }
 }
 
-/* ===== TASK MODAL — match AgencyOS light form system ===== */
+/* ===== TASK MODAL â€” match AgencyOS light form system ===== */
 #taskOverlay .modal {
   width: min(760px, calc(100vw - 40px));
   max-width: 760px;
@@ -2168,7 +2220,7 @@ body { overflow-x: hidden; overflow-x: clip; max-width: 100%; }
 }
 
 /* ========================================================================
-   AgencyOS Task Module — Leads / Main Dashboard visual parity polish
+   AgencyOS Task Module â€” Leads / Main Dashboard visual parity polish
    Appended overrides only. Existing module styles and behavior are retained.
    ======================================================================== */
 #view-tasks .view-header{margin-bottom:18px;align-items:center}
@@ -2247,7 +2299,7 @@ body { overflow-x: hidden; overflow-x: clip; max-width: 100%; }
 
 
 /* =========================================================================
-   AgencyOS Settings — Premium SaaS Layout, Team, Roles & Access Assignment
+   AgencyOS Settings â€” Premium SaaS Layout, Team, Roles & Access Assignment
    ========================================================================= */
 #view-settings .settings-shell {
   width: 100%;
@@ -3822,7 +3874,7 @@ body.dark-mode .role-select-card.is-custom .role-card-type {
 
 
 /* =========================================================================
-   COMPACT SIDEBAR — fit navigation without visible inner scrollbars
+   COMPACT SIDEBAR â€” fit navigation without visible inner scrollbars
    ========================================================================= */
 .sidebar {
   padding: 14px 12px;
@@ -4008,7 +4060,7 @@ body.dark-mode .role-select-card.is-custom .role-card-type {
 }
 
 /* ==========================================================================
-   AgencyOS — My Tasks table layout
+   AgencyOS â€” My Tasks table layout
    Append this block to style.css (root and www copies).
    ========================================================================== */
 #view-tasks .task-table-wrap {
@@ -4677,7 +4729,7 @@ body.dark-mode .pkh-tabs-bar .we-pkg-tab:hover { background: rgba(255, 255, 255,
 }
 
 /* ============================================================================
-   My Finance — Personal, Family & Agency Financial System (.mf-*)
+   My Finance â€” Personal, Family & Agency Financial System (.mf-*)
    ============================================================================ */
 .mf-view-header { align-items: center; margin-bottom: 18px; }
 .mf-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

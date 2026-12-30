@@ -97,6 +97,8 @@
     getPayments: () => api("/api/payments"),
     createPayment: (data) => api("/api/payments", { method: "POST", body: JSON.stringify(data) }),
     updatePayment: (id, data) => api(`/api/payments/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+    collectPayment: (id, data) => api(`/api/payments/${id}/collect`, { method: "POST", body: JSON.stringify(data) }),
+    deletePaymentHistory: (id, entryId) => api(`/api/payments/${id}/history/${entryId}`, { method: "DELETE" }),
     deletePayment: (id) => api(`/api/payments/${id}`, { method: "DELETE" }),
     duplicatePayment: (id) => api(`/api/payments/${id}/duplicate`, { method: "POST" }),
 
@@ -1219,7 +1221,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         <td>${escapeHtml(p.category)}</td>
         <td>${fmtMoney(p.totalAmount)}</td>
         <td><span class="badge ${statusClass(p.status)}">${escapeHtml(p.status)}</span></td>
-        <td>${fmtDate(p.date)}</td>
+        <td>${fmtDate(p.date)}${p.paidAmount > 0 && p.paidDate ? `<div class="pay-date-sub">Paid: ${fmtDate(p.paidDate)}</div>` : ""}</td>
       </tr>
     `).join("") || `<tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No payments yet.</td></tr>`;
 
@@ -1497,6 +1499,33 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   /* ------------------------------------------------------------------ */
   /* Payments view                                                      */
   /* ------------------------------------------------------------------ */
+  function paymentReceiptEntries(p) {
+    if (!p) return [];
+    if (Array.isArray(p.paymentHistory) && p.paymentHistory.length > 0) {
+      return p.paymentHistory
+        .map((h) => ({
+          id: h.id || "",
+          date: String(h.date || p.paidDate || p.date || "").slice(0, 10),
+          amount: Number(h.amount) || 0,
+          mode: (h.mode || "").toString(),
+          note: (h.note || "").toString(),
+          addedBy: (h.addedBy || "").toString()
+        }))
+        .filter((h) => h.amount > 0);
+    }
+    const paid = Number(p.paidAmount) || 0;
+    if (paid > 0) {
+      return [{ id: "PH-legacy", date: String(p.paidDate || p.date || "").slice(0, 10), amount: paid, mode: "", note: "", addedBy: "" }];
+    }
+    return [];
+  }
+
+  function paymentReceivedInMonth(p, month) {
+    const entries = paymentReceiptEntries(p);
+    if (!month || month === "all") return entries.reduce((s, h) => s + h.amount, 0);
+    return entries.filter((h) => monthKeyOf(h.date) === month).reduce((s, h) => s + h.amount, 0);
+  }
+
   function getFilteredSortedPayments() {
     const search = ($("#paymentSearch").value || "").toLowerCase();
     const month = $("#filterMonth") ? $("#filterMonth").value : "all";
@@ -1508,7 +1537,11 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       const matchesSearch = !search ||
         [p.clientName, p.mobile, p.businessName, p.instagram, p.category, p.status, String(p.totalAmount)]
           .some((f) => (f || "").toString().toLowerCase().includes(search));
-      const matchesMonth = !month || month === "all" || monthKeyOf(p.date) === month;
+      const workM = monthKeyOf(p.date);
+      const matchesMonth = !month || month === "all" ||
+        workM === month ||
+        paymentReceivedInMonth(p, month) > 0 ||
+        ((Number(p.pendingAmount) || 0) > 0 && Boolean(workM) && workM < month);
       const matchesCategory = !category || p.category === category;
       const matchesStatus = !status || p.status === status;
       return matchesSearch && matchesMonth && matchesCategory && matchesStatus;
@@ -1531,13 +1564,19 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   function populatePaymentsMonthFilter() {
     const sel = $("#filterMonth");
     if (!sel) return;
-    const months = availableMonthsFrom(state.payments);
+    const base = availableMonthsFrom(state.payments);
+    const paidMonths = state.payments.flatMap((p) => [
+      monthKeyOf(p.paidDate),
+      ...paymentReceiptEntries(p).map((h) => monthKeyOf(h.date))
+    ]).filter(Boolean);
+    const months = Array.from(new Set([...base, ...paidMonths])).sort((a, b) => b.localeCompare(a));
     populateMonthSelect(sel, months, state.paymentsFilterMonth);
   }
 
   function renderPaymentsView() {
     populatePaymentsMonthFilter();
     const list = getFilteredSortedPayments();
+    const month = $("#filterMonth") ? $("#filterMonth").value : "all";
     const tbody = $("#paymentsTable tbody");
     const empty = $("#paymentsEmpty");
 
@@ -1548,7 +1587,20 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     }
     empty.hidden = true;
 
-    tbody.innerHTML = list.map((p) => `
+    tbody.innerHTML = list.map((p) => {
+      const st = p.status || "Pending";
+      const workM = monthKeyOf(p.date);
+      const isCarry = month && month !== "all" && (Number(p.pendingAmount) || 0) > 0 && Boolean(workM) && workM < month;
+      const entries = paymentReceiptEntries(p);
+      const paidInfo = p.paidAmount > 0 && p.paidDate
+        ? `<div class="pay-date-sub">Paid: ${fmtDate(p.paidDate)}${entries.length > 1 ? ` (${entries.length})` : ""}</div>`
+        : "";
+      const carryTag = isCarry ? `<span class="carry-badge" title="Previous month pending carried forward">Prev Month</span>` : "";
+      const addPartialBtn = st === "Partial" && (Number(p.pendingAmount) || 0) > 0
+        ? `<button type="button" class="pay-quick-add" data-id="${p.id}" title="Add remaining payment"><i class="fa-solid fa-plus"></i> Add</button>`
+        : "";
+
+      return `
       <tr>
         <td>${escapeHtml(p.clientName)}</td>
         <td>${escapeHtml(p.businessName)}</td>
@@ -1556,16 +1608,71 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         <td>${fmtMoney(p.totalAmount)}</td>
         <td>${fmtMoney(p.paidAmount)}</td>
         <td>${fmtMoney(p.pendingAmount)}</td>
-        <td><span class="badge ${statusClass(p.status)}">${escapeHtml(p.status)}</span></td>
-        <td>${fmtDate(p.date)}</td>
+        <td>
+          <div class="pay-status-cell">
+            <select class="status-select ${statusClass(st)}" data-id="${p.id}" data-prev="${escapeHtml(st)}" aria-label="Payment status">
+              <option value="Pending" ${st === "Pending" ? "selected" : ""}>Pending</option>
+              <option value="Partial" ${st === "Partial" ? "selected" : ""}>Partial</option>
+              <option value="Paid" ${st === "Paid" ? "selected" : ""}>Paid</option>
+            </select>
+            ${addPartialBtn}
+          </div>
+        </td>
+        <td>
+          <div class="pay-date-cell">
+            <span>${fmtDate(p.date)}</span>
+            ${paidInfo}
+            ${carryTag}
+          </div>
+        </td>
         <td class="row-actions">
           <button class="icon-btn edit-payment-btn" data-id="${p.id}" title="Edit"><i class="fa-solid fa-pen"></i></button>
           <button class="icon-btn duplicate-payment-btn" data-id="${p.id}" title="Duplicate"><i class="fa-solid fa-copy"></i></button>
           <button class="icon-btn delete-payment-btn" data-id="${p.id}" title="Delete"><i class="fa-solid fa-trash"></i></button>
         </td>
-      </tr>
-    `).join("");
+      </tr>`;
+    }).join("");
 
+    $$(".status-select").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const id = sel.dataset.id;
+        const prev = sel.dataset.prev || "Pending";
+        const next = sel.value;
+        const payment = state.payments.find((p) => p.id === id);
+        if (!payment || next === prev) return;
+
+        sel.value = prev;
+
+        if (next === "Pending") {
+          openConfirm(
+            "Reset to Pending?",
+            `${escapeHtml(payment.clientName)} nu paid amount (₹${payment.paidAmount}) clear thaine Pending = ₹${payment.totalAmount} thai jase.`,
+            async () => {
+              try {
+                await Api.updatePayment(id, { paidAmount: 0, paymentHistory: [], paidDate: "", status: "Pending" });
+                await refreshPaymentsData();
+                showToast("Payment reset to Pending", "success");
+              } catch (err) {
+                showToast(err.message, "error");
+              }
+            },
+            "Reset to Pending",
+            false
+          );
+          return;
+        }
+
+        if ((Number(payment.pendingAmount) || 0) <= 0 && prev === "Paid") {
+          showToast("Aa payment already full Paid che — adjust karva Edit kholo.", "info");
+          openPaymentModal(id);
+          return;
+        }
+
+        openCollectPaymentModal(id, next);
+      });
+    });
+
+    $$(".pay-quick-add").forEach((btn) => btn.addEventListener("click", () => openCollectPaymentModal(btn.dataset.id, "Partial")));
     $$(".edit-payment-btn").forEach((btn) => btn.addEventListener("click", () => openPaymentModal(btn.dataset.id)));
     $$(".duplicate-payment-btn").forEach((btn) => btn.addEventListener("click", () => duplicatePayment(btn.dataset.id)));
     $$(".delete-payment-btn").forEach((btn) => btn.addEventListener("click", () => {
@@ -1616,10 +1723,17 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     const pending = Math.max(total - paid, 0);
     $("#fPendingAmount").value = pending.toFixed(2);
 
-    // Auto-suggest status based on amounts (user can still override)
-    if (paid <= 0) $("#fStatus").value = "Pending";
-    else if (paid >= total && total > 0) $("#fStatus").value = "Paid";
-    else $("#fStatus").value = "Partial";
+    // Auto-suggest status based on amounts
+    if (paid <= 0) {
+      $("#fStatus").value = "Pending";
+      if ($("#fPaidDate")) $("#fPaidDate").value = "";
+    } else if (paid >= total && total > 0) {
+      $("#fStatus").value = "Paid";
+      if ($("#fPaidDate") && !$("#fPaidDate").value) $("#fPaidDate").value = isoLocal(new Date());
+    } else {
+      $("#fStatus").value = "Partial";
+      if ($("#fPaidDate") && !$("#fPaidDate").value) $("#fPaidDate").value = isoLocal(new Date());
+    }
   }
 
   function paymentClientDirectory() {
@@ -1718,16 +1832,20 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       $("#fPendingAmount").value = payment.pendingAmount || 0;
       $("#fStatus").value = payment.status || "Pending";
       $("#fDueDate").value = payment.dueDate || "";
+      if ($("#fPaidDate")) $("#fPaidDate").value = payment.paidDate || "";
       $("#fNotes").value = payment.notes || "";
       if ($("#fQuickClientGroup")) $("#fQuickClientGroup").hidden = true;
+      renderModalPaymentHistory(payment);
     } else {
       title.textContent = "Add Payment";
       $("#paymentId").value = "";
       if ($("#fQuickClientGroup")) $("#fQuickClientGroup").hidden = false;
       $("#fDate").value = new Date().toISOString().slice(0, 10);
+      if ($("#fPaidDate")) $("#fPaidDate").value = "";
       $("#fPaidAmount").value = 0;
       $("#fPendingAmount").value = 0;
       $("#fStatus").value = "Pending";
+      if ($("#fPaymentHistorySection")) $("#fPaymentHistorySection").hidden = true;
     }
 
     overlay.hidden = false;
@@ -1736,6 +1854,142 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
   function closePaymentModal() {
     $("#paymentModalOverlay").hidden = true;
     state.editingPaymentId = null;
+  }
+
+  function renderModalPaymentHistory(payment) {
+    const sec = $("#fPaymentHistorySection");
+    const tbody = $("#fPaymentHistoryBody");
+    const addBtn = $("#fAddInstallmentBtn");
+    if (!sec || !tbody) return;
+    if (!payment) { sec.hidden = true; return; }
+    sec.hidden = false;
+    if (addBtn) addBtn.hidden = (Number(payment.pendingAmount) || 0) <= 0;
+    const entries = paymentReceiptEntries(payment).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    if (!entries.length) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:12px;">Haju koi payment receive nathi thayu.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = entries.map((h) => `
+      <tr>
+        <td>${fmtDate(h.date)}</td>
+        <td><b>${fmtMoney(h.amount)}</b></td>
+        <td>${escapeHtml(h.mode || "—")}</td>
+        <td>${escapeHtml(h.note || "—")}</td>
+        <td>${h.id && h.id !== "PH-legacy"
+          ? `<button type="button" class="icon-btn del-pay-hist-btn" data-pid="${payment.id}" data-eid="${h.id}" title="Delete entry"><i class="fa-solid fa-trash"></i></button>`
+          : ""}</td>
+      </tr>
+    `).join("");
+    $$(".del-pay-hist-btn").forEach((btn) => btn.addEventListener("click", async () => {
+      try {
+        const updated = await Api.deletePaymentHistory(btn.dataset.pid, btn.dataset.eid);
+        await refreshPaymentsData();
+        $("#fPaidAmount").value = updated.paidAmount || 0;
+        $("#fPendingAmount").value = updated.pendingAmount || 0;
+        $("#fStatus").value = updated.status || "Pending";
+        if ($("#fPaidDate")) $("#fPaidDate").value = updated.paidDate || "";
+        renderModalPaymentHistory(updated);
+        showToast("Entry removed", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }));
+  }
+
+  function updateCollectAfterHint() {
+    const id = $("#cpPaymentId")?.value;
+    const p = state.payments.find((x) => x.id === id);
+    const hint = $("#cpAfterHint");
+    if (!p || !hint) return;
+    const amt = Number($("#cpAmount").value) || 0;
+    const rem = Math.max((Number(p.pendingAmount) || 0) - amt, 0);
+    if (amt <= 0) hint.textContent = `Total baki: ${fmtMoney(p.pendingAmount)}`;
+    else if (amt > (Number(p.pendingAmount) || 0) + 0.01) hint.textContent = `Baki rakam (${fmtMoney(p.pendingAmount)}) karta vadhare che!`;
+    else if (rem <= 0.01) hint.textContent = "Aana pachi aa payment FULL PAID thai jase ✅";
+    else hint.textContent = `Have baki rahese: ${fmtMoney(rem)} (Partial)`;
+  }
+
+  function setCollectMode(status) {
+    const id = $("#cpPaymentId")?.value;
+    const p = state.payments.find((x) => x.id === id);
+    if (!p) return;
+    $("#cpTargetStatus").value = status;
+    $$("#collectPaymentOverlay .cp-pill").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.cpStatus === status);
+    });
+    const amtEl = $("#cpAmount");
+    if (status === "Paid") {
+      amtEl.value = (Number(p.pendingAmount) || 0).toFixed(2);
+      $("#cpAmountLabel").textContent = "Full Remaining Amount (₹) *";
+      amtEl.readOnly = true;
+    } else {
+      amtEl.value = "";
+      $("#cpAmountLabel").textContent = "Received Amount Now (₹) *";
+      amtEl.readOnly = false;
+      setTimeout(() => amtEl.focus(), 40);
+    }
+    updateCollectAfterHint();
+  }
+
+  function openCollectPaymentModal(id, status = "Partial") {
+    const p = state.payments.find((x) => x.id === id);
+    if (!p) return;
+    $("#cpPaymentId").value = p.id;
+    $("#cpTitle").textContent = status === "Paid" ? "Mark as Paid" : "Add Partial Payment";
+    $("#cpClientMeta").innerHTML = `<b>${escapeHtml(p.clientName)}</b>${p.businessName ? ` · ${escapeHtml(p.businessName)}` : ""}${p.workDetails ? `<div style="margin-top:2px;font-size:12px;">${escapeHtml(p.workDetails)}</div>` : ""}`;
+    $("#cpTotal").textContent = fmtMoney(p.totalAmount);
+    $("#cpAlreadyPaid").textContent = fmtMoney(p.paidAmount);
+    $("#cpRemaining").textContent = fmtMoney(p.pendingAmount);
+    $("#cpDate").value = isoLocal(new Date());
+    $("#cpMode").value = "UPI";
+    $("#cpNote").value = "";
+    $("#cpAmount").max = String(p.pendingAmount || "");
+    setCollectMode(status);
+    $("#collectPaymentOverlay").hidden = false;
+  }
+
+  function closeCollectPaymentModal() {
+    $("#collectPaymentOverlay").hidden = true;
+  }
+
+  function initCollectPaymentModal() {
+    $("#closeCollectModal")?.addEventListener("click", closeCollectPaymentModal);
+    $("#cancelCollectBtn")?.addEventListener("click", closeCollectPaymentModal);
+    $("#collectPaymentOverlay")?.addEventListener("click", (e) => {
+      if (e.target.id === "collectPaymentOverlay") closeCollectPaymentModal();
+    });
+    $$("#collectPaymentOverlay .cp-pill").forEach((btn) => {
+      btn.addEventListener("click", () => setCollectMode(btn.dataset.cpStatus));
+    });
+    $("#cpAmount")?.addEventListener("input", updateCollectAfterHint);
+    $("#fAddInstallmentBtn")?.addEventListener("click", () => {
+      const id = $("#paymentId").value;
+      if (id) openCollectPaymentModal(id, "Partial");
+    });
+    $("#collectPaymentForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = $("#cpPaymentId").value;
+      const status = $("#cpTargetStatus").value;
+      const amount = Number($("#cpAmount").value) || 0;
+      const date = $("#cpDate").value;
+      const mode = $("#cpMode").value;
+      const note = $("#cpNote").value.trim();
+      try {
+        const updated = await Api.collectPayment(id, { status, amount, date, mode, note });
+        closeCollectPaymentModal();
+        await refreshPaymentsData();
+        if (state.editingPaymentId === id) {
+          $("#fPaidAmount").value = updated.paidAmount || 0;
+          $("#fPendingAmount").value = updated.pendingAmount || 0;
+          $("#fStatus").value = updated.status || "Pending";
+          if ($("#fPaidDate")) $("#fPaidDate").value = updated.paidDate || "";
+          renderModalPaymentHistory(updated);
+        }
+        showToast(updated.status === "Paid" ? "Payment marked as Paid ✅" : "Partial payment added ✅", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
   }
 
   function collectPaymentFormData() {
@@ -1749,6 +2003,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       workDetails: $("#fWorkDetails").value.trim(),
       category: $("#fCategory").value,
       date: $("#fDate").value,
+      paidDate: $("#fPaidDate") ? $("#fPaidDate").value : "",
       totalAmount: Number($("#fTotalAmount").value) || 0,
       paidAmount: Number($("#fPaidAmount").value) || 0,
       status: $("#fStatus").value,
@@ -3386,7 +3641,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
       }
       const today = isoLocal(new Date());
       const rows = state.payments
-        .filter((p) => (Number(p.pendingAmount) || 0) > 0 && inRange(p.date, range))
+        .filter((p) => (Number(p.pendingAmount) || 0) > 0 && (!range.to || String(p.date || "").slice(0, 10) <= range.to))
         .sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"));
       if (!rows.length) { showToast("Aa period ma koi pending payment nathi", "error"); return; }
       const overdue = rows.filter((p) => p.dueDate && p.dueDate < today);
@@ -3428,10 +3683,24 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
         exportClientStatementPdf({ clients: scope.clients, payments: scope.payments, mode: "received", range });
         return;
       }
-      const rows = state.payments
-        .filter((p) => (Number(p.paidAmount) || 0) > 0 && inRange(p.date, range))
-        .sort((a, b) => String(b.date).localeCompare(String(a.date)));
-      if (!rows.length) { showToast("Aa period ma koi received payment nathi", "error"); return; }
+      const receivedRows = [];
+      state.payments.forEach((p) => {
+        paymentReceiptEntries(p).forEach((h) => {
+          if (inRange(h.date, range)) {
+            receivedRows.push({ p, h });
+          }
+        });
+      });
+      receivedRows.sort((a, b) => String(b.h.date).localeCompare(String(a.h.date)));
+      if (!receivedRows.length) { showToast("Aa period ma koi received payment nathi", "error"); return; }
+      const seenPending = new Set();
+      let stillPendingSum = 0;
+      receivedRows.forEach(({ p }) => {
+        if (!seenPending.has(p.id)) {
+          seenPending.add(p.id);
+          stillPendingSum += Number(p.pendingAmount) || 0;
+        }
+      });
       makeReportPdf({
         title: "Received Payments", range,
         landscape: true,
@@ -3445,11 +3714,11 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
           6: { cellWidth: 23, noWrap: true },
           7: { cellWidth: 24, noWrap: true }
         },
-        head: ["Date", "Client", "Business", "Category", "Work Details", "Total", "Received", "Status"],
-        body: rows.map((p) => [fmtDate(p.date), p.clientName || "—", p.businessName || "—", p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(p.paidAmount), p.status || "—"]),
-        foot: ["", "", "", "", "Total", pdfMoney(sum(rows, (p) => p.totalAmount)), pdfMoney(sum(rows, (p) => p.paidAmount)), ""],
+        head: ["Paid Date", "Client", "Business", "Category", "Work Details", "Total", "Received", "Status"],
+        body: receivedRows.map(({ p, h }) => [fmtDate(h.date), p.clientName || "—", p.businessName || "—", p.category || "—", p.workDetails || p.notes || "—", pdfMoney(p.totalAmount), pdfMoney(h.amount), p.status || "—"]),
+        foot: ["", "", "", "", "Total", "", pdfMoney(sum(receivedRows, (x) => x.h.amount)), ""],
         color: [18, 117, 108], footColor: [230, 240, 239],
-        summary: [["Total Received", pdfMoney(sum(rows, (p) => p.paidAmount))], ["Entries", String(rows.length)], ["Still Pending", pdfMoney(sum(rows, (p) => p.pendingAmount))]],
+        summary: [["Total Received", pdfMoney(sum(receivedRows, (x) => x.h.amount))], ["Entries", String(receivedRows.length)], ["Still Pending", pdfMoney(stillPendingSum)]],
         filename: `received-payments-${fileSuffix(range)}.pdf`
       });
     });
@@ -9514,6 +9783,7 @@ if (sel.innerHTML !== html) sel.innerHTML = html;
     initNotifications();
     initPaymentsToolbar();
     initPaymentModal();
+    initCollectPaymentModal();
     initConfirmDialog();
     initClientSearch();
     initClientDrawer();

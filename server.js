@@ -1173,11 +1173,107 @@ function computeStatus(totalAmount, paidAmount) {
   return "Partial";
 }
 
+function paymentReceiptEntries(p) {
+  if (!p) return [];
+  if (Array.isArray(p.paymentHistory) && p.paymentHistory.length > 0) {
+    return p.paymentHistory
+      .map((h) => ({
+        id: h.id || "",
+        date: String(h.date || p.paidDate || p.date || "").slice(0, 10),
+        amount: Number(h.amount) || 0,
+        mode: (h.mode || "").toString(),
+        note: (h.note || "").toString(),
+        addedBy: (h.addedBy || "").toString()
+      }))
+      .filter((h) => h.amount > 0);
+  }
+  const paid = Number(p.paidAmount) || 0;
+  if (paid > 0) {
+    return [{
+      id: "PH-legacy",
+      date: String(p.paidDate || p.date || "").slice(0, 10),
+      amount: paid,
+      mode: "",
+      note: "",
+      addedBy: ""
+    }];
+  }
+  return [];
+}
+
+function latestPaidDateOf(history, fallback = "") {
+  const dates = (history || [])
+    .map((h) => String(h.date || "").slice(0, 10))
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort();
+  if (dates.length) return dates[dates.length - 1];
+  const fb = String(fallback || "").slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(fb) ? fb : "";
+}
+
 function normalizePayment(input, existing = {}) {
-  const totalAmount = Number(input.totalAmount) || 0;
-  const paidAmount = Number(input.paidAmount) || 0;
-  const pendingAmount = Math.max(totalAmount - paidAmount, 0);
-  const status = input.status || computeStatus(totalAmount, paidAmount);
+  const today = new Date().toISOString().slice(0, 10);
+  const totalAmount = Number(input.totalAmount ?? existing.totalAmount) || 0;
+  const workDate = String(input.date ?? existing.date ?? today).slice(0, 10);
+  const inputHasHistory = Array.isArray(input.paymentHistory);
+  let paymentHistory = inputHasHistory
+    ? input.paymentHistory.map((h) => normalizePaymentHistoryEntry(h)).filter((h) => h.amount > 0)
+    : (Array.isArray(existing.paymentHistory) ? existing.paymentHistory.map((h) => normalizePaymentHistoryEntry(h)).filter((h) => h.amount > 0) : []);
+
+  let paidAmount;
+  let paidDate = String(input.paidDate ?? existing.paidDate ?? "").slice(0, 10);
+
+  if (inputHasHistory) {
+    paidAmount = Math.round(paymentHistory.reduce((s, h) => s + (Number(h.amount) || 0), 0) * 100) / 100;
+    paidDate = paidAmount > 0 ? latestPaidDateOf(paymentHistory, paidDate || today) : "";
+  } else {
+    paidAmount = Number(input.paidAmount ?? existing.paidAmount) || 0;
+    const isNew = !existing.id;
+    const prevPaid = Number(existing.paidAmount) || 0;
+
+    if (paidAmount <= 0) {
+      paymentHistory = [];
+      paidDate = "";
+    } else {
+      const targetPaidDate = paidDate || (isNew ? workDate : today);
+      if (isNew && paidAmount > 0 && paymentHistory.length === 0) {
+        paymentHistory = [normalizePaymentHistoryEntry({
+          date: targetPaidDate,
+          amount: paidAmount,
+          note: "Initial payment",
+          mode: input.mode || ""
+        })];
+      } else if (!isNew && paymentHistory.length === 0 && prevPaid > 0) {
+        paymentHistory = [normalizePaymentHistoryEntry({
+          date: existing.paidDate || existing.date || workDate,
+          amount: prevPaid,
+          note: "Previous payment"
+        })];
+      }
+      if (!isNew && paidAmount > prevPaid + 0.009) {
+        const diff = Math.round((paidAmount - prevPaid) * 100) / 100;
+        paymentHistory.push(normalizePaymentHistoryEntry({
+          date: targetPaidDate,
+          amount: diff,
+          note: input.paymentNote || "Payment received",
+          mode: input.mode || ""
+        }));
+      } else if (!isNew && paidAmount < prevPaid - 0.009) {
+        // Manual downward edit in modal: collapse history cleanly to edited total
+        paymentHistory = [normalizePaymentHistoryEntry({
+          date: targetPaidDate,
+          amount: paidAmount,
+          note: "Adjusted payment"
+        })];
+      }
+      paidDate = latestPaidDateOf(paymentHistory, targetPaidDate);
+    }
+  }
+
+  const pendingAmount = Math.max(Math.round((totalAmount - paidAmount) * 100) / 100, 0);
+  const status = input.status && ["Paid", "Partial", "Pending"].includes(input.status) && inputHasHistory === false && Math.abs(paidAmount - (Number(input.paidAmount ?? existing.paidAmount) || 0)) < 0.01
+    ? computeStatus(totalAmount, paidAmount)
+    : computeStatus(totalAmount, paidAmount);
 
   return {
     id: existing.id,
@@ -1188,11 +1284,13 @@ function normalizePayment(input, existing = {}) {
     instagram: (input.instagram ?? existing.instagram ?? "").toString().trim(),
     workDetails: (input.workDetails ?? existing.workDetails ?? "").toString().trim(),
     category: input.category ?? existing.category ?? "Other",
-    date: input.date ?? existing.date ?? new Date().toISOString().slice(0, 10),
+    date: workDate,
     totalAmount,
     paidAmount,
     pendingAmount,
     status,
+    paidDate: paidAmount > 0 ? paidDate : "",
+    paymentHistory,
     dueDate: input.dueDate ?? existing.dueDate ?? "",
     notes: (input.notes ?? existing.notes ?? "").toString().trim(),
     createdAt: existing.createdAt || new Date().toISOString()
@@ -1730,12 +1828,18 @@ function buildClients(payments, clientIds = {}) {
 function buildDashboard(payments, monthKey) {
   // Dropdown should always list the full current year (Jan–Dec) so every
   // month is selectable even before it has any payments, plus any other
-  // months that actually have data (e.g. from a previous year).
+  // months that actually have data (work date OR paid date).
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonthKey = `${currentYear}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const yearMonths = Array.from({ length: 12 }, (_, i) => `${currentYear}-${String(i + 1).padStart(2, "0")}`);
-  const dataMonths = Array.from(new Set(payments.map((p) => (p.date || "").slice(0, 7)).filter(Boolean)));
+  const dataMonths = Array.from(new Set(
+    payments.flatMap((p) => [
+      (p.date || "").slice(0, 7),
+      (p.paidDate || "").slice(0, 7),
+      ...paymentReceiptEntries(p).map((h) => (h.date || "").slice(0, 7))
+    ]).filter(Boolean)
+  ));
   const availableMonths = Array.from(new Set([...yearMonths, ...dataMonths])).sort((a, b) => b.localeCompare(a));
 
   let selectedMonth;
@@ -1743,36 +1847,74 @@ function buildDashboard(payments, monthKey) {
   else if (monthKey) selectedMonth = monthKey;
   else selectedMonth = currentMonthKey;
 
-  const scoped = selectedMonth === "all"
+  const billedInMonth = selectedMonth === "all"
     ? payments
     : payments.filter((p) => (p.date || "").slice(0, 7) === selectedMonth);
 
-  const totalBusiness = scoped.reduce((sum, p) => sum + (Number(p.totalAmount) || 0), 0);
-  const received = scoped.reduce((sum, p) => sum + (Number(p.paidAmount) || 0), 0);
-  const pending = scoped.reduce((sum, p) => sum + (Number(p.pendingAmount) || 0), 0);
+  const totalBusiness = billedInMonth.reduce((sum, p) => sum + (Number(p.totalAmount) || 0), 0);
+
+  // Cash received is counted in the month of ACTUAL paidDate (paymentHistory[].date),
+  // so a previous-month invoice paid this month shows up as RECEIVED in this month!
+  const receivedInMonth = (p, m) => {
+    const entries = paymentReceiptEntries(p);
+    if (m === "all") return entries.reduce((s, h) => s + (Number(h.amount) || 0), 0);
+    return entries.filter((h) => (h.date || "").slice(0, 7) === m).reduce((s, h) => s + (Number(h.amount) || 0), 0);
+  };
+  const paidUpToMonth = (p, m) => {
+    const entries = paymentReceiptEntries(p);
+    if (m === "all") return entries.reduce((s, h) => s + (Number(h.amount) || 0), 0);
+    return entries.filter((h) => (h.date || "").slice(0, 7) <= m).reduce((s, h) => s + (Number(h.amount) || 0), 0);
+  };
+
+  const received = payments.reduce((sum, p) => sum + receivedInMonth(p, selectedMonth), 0);
+
+  // Pending includes current-month unpaid balances + carry-forward unpaid from previous months
+  // as of the end of selectedMonth.
+  const pendingRows = payments.map((p) => {
+    const workM = (p.date || "").slice(0, 7);
+    if (selectedMonth !== "all" && workM && workM > selectedMonth) return { p, rem: 0, carry: false };
+    const rem = Math.max((Number(p.totalAmount) || 0) - paidUpToMonth(p, selectedMonth), 0);
+    const carry = selectedMonth !== "all" && Boolean(workM) && workM < selectedMonth && rem > 0;
+    return { p, rem, carry };
+  }).filter((x) => x.rem > 0);
+
+  const pending = pendingRows.reduce((sum, x) => sum + x.rem, 0);
+  const carryForwardPending = pendingRows.filter((x) => x.carry).reduce((sum, x) => sum + x.rem, 0);
+
+  // Relevant rows for this month: billed in month, paid in month, OR carried-forward pending
+  const scoped = selectedMonth === "all"
+    ? payments
+    : payments.filter((p) => {
+        const workM = (p.date || "").slice(0, 7);
+        if (workM === selectedMonth) return true;
+        if (receivedInMonth(p, selectedMonth) > 0) return true;
+        if (workM && workM < selectedMonth && (Number(p.pendingAmount) || 0) > 0) return true;
+        return false;
+      });
 
   const clientKeys = new Set(scoped.map((p) => p.clientId || p.mobile || p.clientName));
   const totalClients = clientKeys.size;
 
-  const monthlyBusiness = payments
-    .filter((p) => (p.date || "").slice(0, 7) === currentMonthKey)
-    .reduce((sum, p) => sum + (Number(p.paidAmount) || 0), 0);
+  const monthlyBusiness = payments.reduce((sum, p) => sum + receivedInMonth(p, currentMonthKey), 0);
 
   const todayStr = now.toISOString().slice(0, 10);
-  const todaysCollection = scoped
-    .filter((p) => p.date === todayStr)
-    .reduce((sum, p) => sum + (Number(p.paidAmount) || 0), 0);
-  const todaysPending = scoped
+  const todaysCollection = payments.reduce((sum, p) => {
+    return sum + paymentReceiptEntries(p)
+      .filter((h) => h.date === todayStr)
+      .reduce((s, h) => s + (Number(h.amount) || 0), 0);
+  }, 0);
+  const todaysPending = payments
     .filter((p) => p.date === todayStr)
     .reduce((sum, p) => sum + (Number(p.pendingAmount) || 0), 0);
 
-  const paymentProgress = totalBusiness > 0 ? Math.round((received / totalBusiness) * 100) : 0;
+  const paymentProgress = totalBusiness > 0 ? Math.round((received / totalBusiness) * 100) : (received > 0 ? 100 : 0);
 
   const recentPayments = [...scoped]
-    .sort((a, b) => new Date(b.createdAt || b.date) - new Date(a.createdAt || a.date))
+    .sort((a, b) => new Date(b.paidDate || b.createdAt || b.date) - new Date(a.paidDate || a.createdAt || a.date))
     .slice(0, 6);
 
-  const upcomingDue = scoped
+  const upcomingDue = pendingRows
+    .map((x) => x.p)
     .filter((p) => p.pendingAmount > 0 && p.dueDate)
     .sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate))
     .slice(0, 6);
@@ -1782,19 +1924,18 @@ function buildDashboard(payments, monthKey) {
     if (statusCounts[p.status] !== undefined) statusCounts[p.status] += 1;
   });
 
-  // Monthly income trend always spans every month so the line chart keeps
-  // its full history regardless of which month is selected. "Income" here
-  // means cash actually received (paidAmount), not the total billed amount
-  // — otherwise unpaid/pending invoices would inflate income and profit.
+  // Monthly income trend attributes cash received strictly to the paidDate month.
   const monthlyIncome = {};
   payments.forEach((p) => {
-    const key = (p.date || "").slice(0, 7);
-    if (!key) return;
-    monthlyIncome[key] = (monthlyIncome[key] || 0) + (Number(p.paidAmount) || 0);
+    paymentReceiptEntries(p).forEach((h) => {
+      const key = (h.date || "").slice(0, 7);
+      if (!key) return;
+      monthlyIncome[key] = (monthlyIncome[key] || 0) + (Number(h.amount) || 0);
+    });
   });
 
   const categoryTotals = {};
-  scoped.forEach((p) => {
+  billedInMonth.forEach((p) => {
     categoryTotals[p.category] = (categoryTotals[p.category] || 0) + (Number(p.totalAmount) || 0);
   });
 
@@ -1804,6 +1945,7 @@ function buildDashboard(payments, monthKey) {
     totalBusiness,
     received,
     pending,
+    carryForwardPending,
     totalClients,
     monthlyBusiness,
     todaysCollection,
@@ -1890,8 +2032,11 @@ function buildOverview(data, monthKey) {
   const newClientsThisMonth = Array.from(firstSeen.values()).filter((d) => (d || "").slice(0, 7) === currentMonthKey).length;
 
   /* ---------------- Income split (One-Time vs Package), scoped -------- */
-  const scopedPayments = payments.filter((p) => inScope(p.date));
-  const oneTimeIncome = scopedPayments.reduce((sum, p) => sum + (Number(p.paidAmount) || 0), 0);
+  const oneTimeIncome = payments.reduce((sum, p) => {
+    return sum + paymentReceiptEntries(p)
+      .filter((h) => inScope(h.date))
+      .reduce((s, h) => s + (Number(h.amount) || 0), 0);
+  }, 0);
 
   const packageIncome = packages.reduce((sum, pkg) => {
     return sum + (pkg.paymentHistory || [])
@@ -2104,11 +2249,11 @@ function csvEscape(val) {
 function paymentsToCsv(payments) {
   const headers = [
     "ID", "Client", "Mobile", "Business", "Instagram", "Work Details",
-    "Category", "Date", "Total", "Paid", "Pending", "Status", "Due Date", "Notes"
+    "Category", "Date", "Paid Date", "Total", "Paid", "Pending", "Status", "Due Date", "Notes"
   ];
   const rows = payments.map((p) => [
     p.id, p.clientName, p.mobile, p.businessName, p.instagram, p.workDetails,
-    p.category, p.date, p.totalAmount, p.paidAmount, p.pendingAmount, p.status, p.dueDate, p.notes
+    p.category, p.date, p.paidDate || "", p.totalAmount, p.paidAmount, p.pendingAmount, p.status, p.dueDate, p.notes
   ]);
   const lines = [headers.join(",")];
   rows.forEach((row) => lines.push(row.map(csvEscape).join(",")));
@@ -2831,6 +2976,76 @@ app.delete("/api/payments/:id", async (req, res) => {
   }
 });
 
+app.post("/api/payments/:id/collect", async (req, res) => {
+  try {
+    const data = await loadData();
+    const idx = data.payments.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: "Payment not found" });
+
+    const existing = data.payments[idx];
+    const totalAmount = Number(existing.totalAmount) || 0;
+    const history = Array.isArray(existing.paymentHistory) && existing.paymentHistory.length > 0
+      ? existing.paymentHistory.map((h) => normalizePaymentHistoryEntry(h))
+      : ((Number(existing.paidAmount) || 0) > 0
+          ? [normalizePaymentHistoryEntry({ date: existing.paidDate || existing.date, amount: Number(existing.paidAmount), note: "Previous payment" })]
+          : []);
+
+    const prevPaid = Math.round(history.reduce((s, h) => s + (Number(h.amount) || 0), 0) * 100) / 100;
+    const remaining = Math.max(Math.round((totalAmount - prevPaid) * 100) / 100, 0);
+
+    const requestedMode = String(req.body.status || "");
+    const rawAmt = req.body.amount !== undefined && req.body.amount !== "" ? Number(req.body.amount) : NaN;
+    const collectAmount = Number.isFinite(rawAmt) && rawAmt > 0
+      ? Math.round(rawAmt * 100) / 100
+      : (requestedMode === "Paid" ? remaining : 0);
+
+    if (collectAmount <= 0) {
+      return res.status(400).json({ error: "Amount 0 karta vadhare hovi joie." });
+    }
+    if (totalAmount > 0 && collectAmount > remaining + 0.01) {
+      return res.status(400).json({ error: `Baki rakam ₹${remaining} karta vadhare nakhi shakai nahi.` });
+    }
+
+    const paidDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date || ""))
+      ? String(req.body.date).slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+
+    history.push(normalizePaymentHistoryEntry({
+      date: paidDate,
+      amount: collectAmount,
+      mode: req.body.mode || "",
+      note: req.body.note || (collectAmount >= remaining - 0.01 ? "Full payment received" : "Partial payment received"),
+      addedBy: (req.user && req.user.name) || ""
+    }));
+
+    const updated = normalizePayment({ ...existing, paymentHistory: history, paidDate }, existing);
+    updated.id = existing.id;
+    data.payments[idx] = updated;
+    await saveData(data);
+    res.json(updated);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/payments/:id/history/:entryId", async (req, res) => {
+  try {
+    const data = await loadData();
+    const idx = data.payments.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: "Payment not found" });
+
+    const existing = data.payments[idx];
+    const history = (existing.paymentHistory || []).filter((h) => h.id !== req.params.entryId);
+    const updated = normalizePayment({ ...existing, paymentHistory: history }, existing);
+    updated.id = existing.id;
+    data.payments[idx] = updated;
+    await saveData(data);
+    res.json(updated);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post("/api/payments/:id/duplicate", async (req, res) => {
   try {
     const data = await loadData();
@@ -2841,6 +3056,11 @@ app.post("/api/payments/:id/duplicate", async (req, res) => {
     const copy = {
       ...original,
       id: nextPaymentId(data.payments),
+      paidAmount: 0,
+      pendingAmount: Number(original.totalAmount) || 0,
+      status: "Pending",
+      paidDate: "",
+      paymentHistory: [],
       createdAt: new Date().toISOString()
     };
     data.payments.push(copy);
