@@ -967,13 +967,19 @@ select:focus { border-color: var(--accent); }
 .status-select {
   appearance: none; -webkit-appearance: none;
   border: 1px solid var(--border); border-radius: 999px;
-  padding: 4px 22px 4px 10px; font-size: 11px; font-weight: 700;
+  padding: 4px 10px; font-size: 11px; font-weight: 700;
   letter-spacing: 0.04em; text-transform: uppercase; cursor: pointer;
   background-color: var(--bg-soft, #f4f6f7);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='%2364748b' d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: right 7px center;
   transition: box-shadow 0.15s ease, border-color 0.15s ease;
 }
+.cs-btn.status-select {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; background-image: none !important;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  min-width: 0; width: auto;
+}
+.cs-btn.status-select .cs-caret { color: currentColor; }
+.cs-btn.status-select .cs-caret svg { width: 12px; height: 12px; }
 .status-select:focus { outline: none; box-shadow: 0 0 0 2px rgba(18, 117, 108, 0.22); }
 .status-select.Paid { color: var(--success); border-color: rgba(20, 140, 100, 0.35); background-color: rgba(20, 140, 100, 0.09); }
 .status-select.Partial { color: var(--warning); border-color: rgba(221, 154, 46, 0.45); background-color: rgba(221, 154, 46, 0.11); }
@@ -1621,7 +1627,7 @@ input[type="date"]:focus, select:focus { border-color: var(--accent); }
 .cs-opt[hidden] { display: none; }
 .cs-opt.hl, .cs-opt:hover { background: var(--accent-light); color: var(--accent-dark); }
 .cs-opt.sel { font-weight: 700; color: var(--accent); }
-.cs-opt.sel::after { content: "âœ“"; font-weight: 800; }
+.cs-opt.sel::after { content: "\2713"; font-weight: 800; }
 .cs-opt.dis { opacity: .4; cursor: not-allowed; }
 .cs-group { padding: 8px 12px 4px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
 body.dark-mode .cs-opt.hl, body.dark-mode .cs-opt:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
